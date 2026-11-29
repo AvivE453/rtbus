@@ -22,6 +22,15 @@ class UdpSocket {
   // Receives datagrams sent to `local`. Port 0 lets the kernel pick a free one.
   [[nodiscard]] static UdpSocket bind(const Endpoint& local);
 
+  // Receives datagrams sent to the multicast `group` that arrive on the network interface
+  // whose address is `interface_address`. Any number of sockets, in any processes, can join
+  // the same group and port, and each receives its own copy.
+  [[nodiscard]] static UdpSocket join(const Endpoint& group, const std::string& interface_address);
+
+  // Sends multicast out of the network interface whose address is `interface_address`.
+  // Members on this host receive what it sends too.
+  [[nodiscard]] static UdpSocket multicast_sender(const std::string& interface_address);
+
   // Sends one datagram. Throws if the kernel refuses it, such as one larger than 64 KB.
   void send_to(const void* data, std::size_t size, const Endpoint& to) const;
 

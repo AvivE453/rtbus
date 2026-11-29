@@ -67,5 +67,35 @@ TEST(UdpSocketTest, RejectsAnAddressThatIsNotIpv4) {
   EXPECT_THROW(static_cast<void>(UdpSocket::bind({"localhost", 0})), std::invalid_argument);
 }
 
+const std::string loopback = "127.0.0.1";
+
+TEST(UdpSocketTest, EveryMemberOfAGroupReceivesItsOwnCopy) {
+  // Port 0 for the first member only: the others join on the port the kernel picked for it.
+  const auto first = UdpSocket::join({"239.255.0.1", 0}, loopback);
+  const Endpoint group = first.local_endpoint();
+  const auto second = UdpSocket::join(group, loopback);
+  const auto sender = UdpSocket::multicast_sender(loopback);
+
+  sender.send_to("hello", 5, group);
+
+  EXPECT_EQ(receive_text(first), "hello");
+  EXPECT_EQ(receive_text(second), "hello");
+}
+
+TEST(UdpSocketTest, MemberReceivesNothingSentToAnotherGroupOnTheSamePort) {
+  const auto member = UdpSocket::join({"239.255.0.1", 0}, loopback);
+  const Endpoint other_group{"239.255.0.2", member.local_endpoint().port};
+  const auto other_member = UdpSocket::join(other_group, loopback);
+  const auto sender = UdpSocket::multicast_sender(loopback);
+
+  sender.send_to("hello", 5, other_group);
+
+  // Both members' copies are queued in the same pass, so once one has arrived, a copy for
+  // the other would already be waiting.
+  EXPECT_EQ(receive_text(other_member), "hello");
+  std::array<char, 64> buffer{};
+  EXPECT_FALSE(member.receive(buffer.data(), buffer.size()));
+}
+
 }  // namespace
 }  // namespace rtbus::detail

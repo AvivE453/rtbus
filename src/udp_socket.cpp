@@ -15,26 +15,73 @@ namespace {
   throw std::system_error(errno, std::generic_category(), what);
 }
 
+in_addr to_in_addr(const std::string& text) {
+  in_addr address{};
+  if (::inet_pton(AF_INET, text.c_str(), &address) != 1) {
+    throw std::invalid_argument("rtbus: not an IPv4 address: " + text);
+  }
+  return address;
+}
+
 sockaddr_in to_sockaddr(const Endpoint& endpoint) {
   sockaddr_in address{};
   address.sin_family = AF_INET;
   address.sin_port = htons(endpoint.port);
-  if (::inet_pton(AF_INET, endpoint.address.c_str(), &address.sin_addr) != 1) {
-    throw std::invalid_argument("rtbus: not an IPv4 address: " + endpoint.address);
-  }
+  address.sin_addr = to_in_addr(endpoint.address);
   return address;
+}
+
+FileDescriptor open_socket() {
+  FileDescriptor fd(::socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0));
+  if (!fd.valid()) {
+    throw_errno("socket");
+  }
+  return fd;
+}
+
+void bind_to(const FileDescriptor& fd, const Endpoint& local) {
+  const sockaddr_in address = to_sockaddr(local);
+  if (::bind(fd.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+    throw_errno("bind(" + local.address + ":" + std::to_string(local.port) + ")");
+  }
 }
 
 }  // namespace
 
 UdpSocket UdpSocket::bind(const Endpoint& local) {
-  FileDescriptor fd(::socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0));
-  if (!fd.valid()) {
-    throw_errno("socket");
+  FileDescriptor fd = open_socket();
+  bind_to(fd, local);
+  return UdpSocket(std::move(fd));
+}
+
+UdpSocket UdpSocket::join(const Endpoint& group, const std::string& interface_address) {
+  FileDescriptor fd = open_socket();
+  const int reuse = 1;
+  if (::setsockopt(fd.get(), SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) != 0) {
+    throw_errno("setsockopt(SO_REUSEADDR)");
   }
-  const sockaddr_in address = to_sockaddr(local);
-  if (::bind(fd.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
-    throw_errno("bind(" + local.address + ":" + std::to_string(local.port) + ")");
+  // Bound to the group's address, not to any address, the socket receives only this group's
+  // datagrams for the port, even if other groups on the same port are joined on this host.
+  bind_to(fd, group);
+  ip_mreq membership{};
+  membership.imr_multiaddr = to_in_addr(group.address);
+  membership.imr_interface = to_in_addr(interface_address);
+  if (::setsockopt(fd.get(), IPPROTO_IP, IP_ADD_MEMBERSHIP, &membership, sizeof(membership)) != 0) {
+    throw_errno("setsockopt(IP_ADD_MEMBERSHIP, " + group.address + ")");
+  }
+  return UdpSocket(std::move(fd));
+}
+
+UdpSocket UdpSocket::multicast_sender(const std::string& interface_address) {
+  FileDescriptor fd = open_socket();
+  const in_addr out = to_in_addr(interface_address);
+  if (::setsockopt(fd.get(), IPPROTO_IP, IP_MULTICAST_IF, &out, sizeof(out)) != 0) {
+    throw_errno("setsockopt(IP_MULTICAST_IF, " + interface_address + ")");
+  }
+  // On by default in Linux; set explicitly because members on this host depend on it.
+  const int loop = 1;
+  if (::setsockopt(fd.get(), IPPROTO_IP, IP_MULTICAST_LOOP, &loop, sizeof(loop)) != 0) {
+    throw_errno("setsockopt(IP_MULTICAST_LOOP)");
   }
   return UdpSocket(std::move(fd));
 }
