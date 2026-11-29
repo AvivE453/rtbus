@@ -21,6 +21,7 @@ add_executable(rtbus_tests
   segment_test.cpp
   shared_memory_region_test.cpp
   shm_transport_test.cpp
+  udp_socket_test.cpp
   wake_signal_test.cpp
 )
 target_link_libraries(rtbus_tests PRIVATE rtbus::rtbus rtbus_warnings GTest::gtest_main)
