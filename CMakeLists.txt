@@ -17,6 +17,7 @@ add_library(rtbus
   src/file_descriptor.cpp
   src/segment.cpp
   src/segment_connection.cpp
+  src/sequence_tracker.cpp
   src/shared_memory_region.cpp
   src/shm_publisher.cpp
   src/shm_subscription.cpp

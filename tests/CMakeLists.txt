@@ -20,6 +20,7 @@ add_executable(rtbus_tests
   message_type_test.cpp
   node_test.cpp
   segment_test.cpp
+  sequence_tracker_test.cpp
   shared_memory_region_test.cpp
   shm_transport_test.cpp
   udp_socket_test.cpp
