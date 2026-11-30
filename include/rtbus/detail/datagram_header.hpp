@@ -1,0 +1,49 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+
+namespace rtbus::detail {
+
+// The header on the wire, by byte offset:
+//
+//    0  magic             4   "RTBS"
+//    4  version           1
+//    5  topic_id          8
+//   13  type_fingerprint  8
+//   21  publisher_id      8
+//   29  sequence          8
+//   37  message_size      4
+//   41  fragment_index    2
+//   43  fragment_count    2
+//   45  checksum          4
+//   49  (the fragment's bytes)
+inline constexpr std::uint32_t kDatagramMagic = 0x52544253;  // "RTBS" in ASCII
+inline constexpr std::uint8_t kDatagramVersion = 1;
+inline constexpr std::size_t kHeaderWireSize = 49;
+
+// The fixed header at the start of every rtbus datagram, followed by one fragment of a
+// message. This struct is only how the code holds it: on the wire every field sits at a
+// fixed offset, most significant byte first, whatever the struct's layout in memory.
+struct DatagramHeader {
+  std::uint64_t topic_id = 0;
+  std::uint64_t type_fingerprint = 0;
+  // Random per publisher, so a restarted publisher's sequence numbers, which start again
+  // at 0, are not mistaken for old or repeated messages.
+  std::uint64_t publisher_id = 0;
+  std::uint64_t sequence = 0;
+  std::uint32_t message_size = 0;
+  std::uint16_t fragment_index = 0;
+  std::uint16_t fragment_count = 0;
+  std::uint32_t checksum = 0;
+};
+
+// Writes the header into out[0, kHeaderWireSize).
+void encode(const DatagramHeader& header, std::uint8_t* out);
+
+// Reads the header at the start of a datagram of `size` bytes. Returns nullopt for one too
+// short to hold a header, or one that is not an rtbus datagram of this version.
+[[nodiscard]] std::optional<DatagramHeader> decode(const std::uint8_t* data, std::size_t size);
+
+}  // namespace rtbus::detail
