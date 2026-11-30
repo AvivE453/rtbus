@@ -39,7 +39,7 @@ TEST(UdpSocketTest, DatagramArrivesWhole) {
   const auto sender = UdpSocket::bind(any_loopback_port);
   const std::string message = "hello";
 
-  sender.send_to(message.data(), message.size(), receiver.local_endpoint());
+  ASSERT_TRUE(sender.send_to(message.data(), message.size(), receiver.local_endpoint()));
 
   EXPECT_EQ(receive_text(receiver), "hello");
 }
@@ -49,8 +49,8 @@ TEST(UdpSocketTest, DatagramsKeepTheirBoundaries) {
   const auto receiver = UdpSocket::bind(any_loopback_port);
   const auto sender = UdpSocket::bind(any_loopback_port);
 
-  sender.send_to("ab", 2, receiver.local_endpoint());
-  sender.send_to("cde", 3, receiver.local_endpoint());
+  ASSERT_TRUE(sender.send_to("ab", 2, receiver.local_endpoint()));
+  ASSERT_TRUE(sender.send_to("cde", 3, receiver.local_endpoint()));
 
   EXPECT_EQ(receive_text(receiver), "ab");
   EXPECT_EQ(receive_text(receiver), "cde");
@@ -76,7 +76,7 @@ TEST(UdpSocketTest, EveryMemberOfAGroupReceivesItsOwnCopy) {
   const auto second = UdpSocket::join(group, loopback);
   const auto sender = UdpSocket::multicast_sender(loopback);
 
-  sender.send_to("hello", 5, group);
+  ASSERT_TRUE(sender.send_to("hello", 5, group));
 
   EXPECT_EQ(receive_text(first), "hello");
   EXPECT_EQ(receive_text(second), "hello");
@@ -88,7 +88,7 @@ TEST(UdpSocketTest, MemberReceivesNothingSentToAnotherGroupOnTheSamePort) {
   const auto other_member = UdpSocket::join(other_group, loopback);
   const auto sender = UdpSocket::multicast_sender(loopback);
 
-  sender.send_to("hello", 5, other_group);
+  ASSERT_TRUE(sender.send_to("hello", 5, other_group));
 
   // Both members' copies are queued in the same pass, so once one has arrived, a copy for
   // the other would already be waiting.

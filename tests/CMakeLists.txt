@@ -23,6 +23,7 @@ add_executable(rtbus_tests
   sequence_tracker_test.cpp
   shared_memory_region_test.cpp
   shm_transport_test.cpp
+  udp_publisher_test.cpp
   udp_socket_test.cpp
   wake_signal_test.cpp
 )

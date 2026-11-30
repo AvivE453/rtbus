@@ -23,6 +23,12 @@ inline constexpr std::uint32_t kDatagramMagic = 0x52544253;  // "RTBS" in ASCII
 inline constexpr std::uint8_t kDatagramVersion = 1;
 inline constexpr std::size_t kHeaderWireSize = 49;
 
+// The largest datagram that fits a 1500-byte Ethernet frame whole, after 20 bytes of IP
+// header and 8 of UDP header: a larger one would be split by IP, and lost whole if any
+// piece is lost.
+inline constexpr std::size_t kMaxDatagramSize = 1472;
+inline constexpr std::size_t kMaxFragmentSize = kMaxDatagramSize - kHeaderWireSize;
+
 // The fixed header at the start of every rtbus datagram, followed by one fragment of a
 // message. This struct is only how the code holds it: on the wire every field sits at a
 // fixed offset, most significant byte first, whatever the struct's layout in memory.

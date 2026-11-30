@@ -31,8 +31,9 @@ class UdpSocket {
   // Members on this host receive what it sends too.
   [[nodiscard]] static UdpSocket multicast_sender(const std::string& interface_address);
 
-  // Sends one datagram. Throws if the kernel refuses it, such as one larger than 64 KB.
-  void send_to(const void* data, std::size_t size, const Endpoint& to) const;
+  // Sends one datagram. Returns false if the kernel's send queue is full, so it was not
+  // sent; throws if the kernel refuses it for any other reason, such as one larger than 64 KB.
+  [[nodiscard]] bool send_to(const void* data, std::size_t size, const Endpoint& to) const;
 
   // Takes the next datagram, or returns nullopt if none is waiting. A datagram larger than
   // `capacity` is cut short.

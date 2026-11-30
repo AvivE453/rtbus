@@ -21,6 +21,7 @@ add_library(rtbus
   src/shared_memory_region.cpp
   src/shm_publisher.cpp
   src/shm_subscription.cpp
+  src/udp_publisher.cpp
   src/udp_socket.cpp
   src/wake_signal.cpp
 )
