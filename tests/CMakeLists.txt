@@ -14,6 +14,7 @@ include(GoogleTest)
 add_executable(rtbus_tests
   byte_lock_test.cpp
   chunk_pool_test.cpp
+  crc32_test.cpp
   datagram_header_test.cpp
   file_descriptor_test.cpp
   index_ring_test.cpp
