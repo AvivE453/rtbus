@@ -23,6 +23,7 @@ add_library(rtbus
   src/shm_subscription.cpp
   src/udp_publisher.cpp
   src/udp_socket.cpp
+  src/udp_subscription.cpp
   src/wake_signal.cpp
 )
 add_library(rtbus::rtbus ALIAS rtbus)
