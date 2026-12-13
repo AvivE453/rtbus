@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 
 namespace rtbus::detail {
@@ -28,6 +29,9 @@ inline constexpr std::size_t kHeaderWireSize = 49;
 // piece is lost.
 inline constexpr std::size_t kMaxDatagramSize = 1472;
 inline constexpr std::size_t kMaxFragmentSize = kMaxDatagramSize - kHeaderWireSize;
+// fragment_count has 16 bits, which caps a message at 65535 fragments: about 93 MB.
+inline constexpr std::size_t kMaxMessageSize =
+    std::numeric_limits<std::uint16_t>::max() * kMaxFragmentSize;
 
 // The fixed header at the start of every rtbus datagram, followed by one fragment of a
 // message. This struct is only how the code holds it: on the wire every field sits at a

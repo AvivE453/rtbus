@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "rtbus/detail/crc32.hpp"
+
 namespace rtbus::detail {
 namespace {
 
@@ -83,17 +85,51 @@ TEST(UdpPublisherTest, NumbersItsMessagesFromZeroUnderOnePublisherId) {
   EXPECT_EQ(third->publisher_id, first->publisher_id);
 }
 
+// Two full fragments and a short last one.
+struct Image {
+  std::array<std::uint8_t, 2 * kMaxFragmentSize + 154> pixels;
+};
+
+TEST(UdpPublisherTest, SplitsALargeMessageIntoFragmentsUnderOneSequenceNumber) {
+  const UdpSocket listener = listen();
+  UdpPublisher publisher("camera", message_type<Image>(), listener.local_endpoint(), loopback);
+  Image image{};
+  for (std::size_t i = 0; i < image.pixels.size(); ++i) {
+    image.pixels[i] = static_cast<std::uint8_t>(i % 251);
+  }
+
+  publisher.publish(&image, sizeof(image));
+
+  const std::array<std::size_t, 3> fragment_sizes{kMaxFragmentSize, kMaxFragmentSize, 154};
+  std::vector<std::uint8_t> joined;
+  for (std::uint16_t index = 0; index < 3; ++index) {
+    const std::vector<std::uint8_t> datagram = receive_datagram(listener);
+    const std::optional<DatagramHeader> header = decode(datagram.data(), datagram.size());
+    if (!header) {
+      FAIL() << "fragment " << index << " did not arrive";
+    }
+    EXPECT_EQ(datagram.size(), kHeaderWireSize + fragment_sizes.at(index));
+    EXPECT_EQ(header->sequence, 0u);
+    EXPECT_EQ(header->fragment_index, index);
+    EXPECT_EQ(header->fragment_count, 3u);
+    EXPECT_EQ(header->message_size, sizeof(image));
+    EXPECT_EQ(header->checksum, crc32(&image, sizeof(image)));
+    joined.insert(joined.end(), datagram.begin() + kHeaderWireSize, datagram.end());
+  }
+  EXPECT_EQ(joined, std::vector<std::uint8_t>(image.pixels.begin(), image.pixels.end()));
+}
+
 // A rejected message is not sent and uses up no sequence number: subscribers must not count
 // it as lost.
-TEST(UdpPublisherTest, RejectsAMessageThatDoesNotFitInOneDatagram) {
+TEST(UdpPublisherTest, RejectsAMessageLargerThanTheHeaderCanNumber) {
   const UdpSocket listener = listen();
   UdpPublisher publisher("pose", int_type, listener.local_endpoint(), loopback);
-  const std::vector<std::uint8_t> largest(kMaxFragmentSize);
-  const std::vector<std::uint8_t> too_large(kMaxFragmentSize + 1);
+  const int value = 0;
+  const std::vector<std::uint8_t> too_large(kMaxMessageSize + 1);
 
-  EXPECT_NO_THROW(publisher.publish(largest.data(), largest.size()));
+  EXPECT_NO_THROW(publisher.publish(&value, sizeof(value)));
   EXPECT_THROW(publisher.publish(too_large.data(), too_large.size()), std::invalid_argument);
-  EXPECT_NO_THROW(publisher.publish(largest.data(), largest.size()));
+  EXPECT_NO_THROW(publisher.publish(&value, sizeof(value)));
 
   const std::optional<DatagramHeader> first = receive_header(listener);
   const std::optional<DatagramHeader> second = receive_header(listener);

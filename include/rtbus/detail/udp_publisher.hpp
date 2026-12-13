@@ -11,18 +11,18 @@
 
 namespace rtbus::detail {
 
-// Sends one topic's messages to a multicast group, one datagram each. Until messages are
-// split into fragments, a message must fit in a single datagram.
+// Sends one topic's messages to a multicast group, each split into as many datagrams as it
+// needs.
 class UdpPublisher {
  public:
   UdpPublisher(const std::string& topic, const MessageType& type, Endpoint group,
                const std::string& interface_address);
 
-  // Throws std::invalid_argument for a message larger than kMaxFragmentSize bytes.
+  // Throws std::invalid_argument for a message larger than kMaxMessageSize bytes.
   void publish(const void* message, std::size_t size);
 
-  // Messages not sent because the kernel's send queue was full. Their sequence numbers are
-  // used up all the same, so subscribers count them as lost.
+  // Messages not sent whole because the kernel's send queue was full. Their sequence numbers
+  // are used up all the same, so subscribers count them as lost.
   [[nodiscard]] std::uint64_t unsent() const noexcept { return unsent_; }
 
  private:
