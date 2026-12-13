@@ -1,6 +1,5 @@
 #include "rtbus/detail/udp_publisher.hpp"
 
-#include <algorithm>
 #include <cstring>
 #include <random>
 #include <stdexcept>
@@ -33,17 +32,16 @@ void UdpPublisher::publish(const void* message, std::size_t size) {
   }
   header_.message_size = static_cast<std::uint32_t>(size);
   header_.checksum = crc32(message, size);
-  header_.fragment_count =
-      static_cast<std::uint16_t>((size + kMaxFragmentSize - 1) / kMaxFragmentSize);
+  header_.fragment_count = fragments_for(size);
 
   const auto* bytes = static_cast<const std::uint8_t*>(message);
   for (std::uint16_t index = 0; index < header_.fragment_count; ++index) {
     const std::size_t offset = std::size_t{index} * kMaxFragmentSize;
-    const std::size_t fragment_size = std::min(kMaxFragmentSize, size - offset);
+    const std::size_t length = fragment_size(size, index);
     header_.fragment_index = index;
     encode(header_, datagram_.data());
-    std::memcpy(datagram_.data() + kHeaderWireSize, bytes + offset, fragment_size);
-    if (!socket_.send_to(datagram_.data(), kHeaderWireSize + fragment_size, group_)) {
+    std::memcpy(datagram_.data() + kHeaderWireSize, bytes + offset, length);
+    if (!socket_.send_to(datagram_.data(), kHeaderWireSize + length, group_)) {
       // The fragments still to come could not make the message whole.
       ++unsent_;
       break;

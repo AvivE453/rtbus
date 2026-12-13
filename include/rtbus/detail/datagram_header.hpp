@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -32,6 +33,18 @@ inline constexpr std::size_t kMaxFragmentSize = kMaxDatagramSize - kHeaderWireSi
 // fragment_count has 16 bits, which caps a message at 65535 fragments: about 93 MB.
 inline constexpr std::size_t kMaxMessageSize =
     std::numeric_limits<std::uint16_t>::max() * kMaxFragmentSize;
+
+// How many fragments a message of `size` bytes is split into: a division rounded up, so
+// the bytes left over get a fragment of their own.
+constexpr std::uint16_t fragments_for(std::size_t size) {
+  return static_cast<std::uint16_t>((size + kMaxFragmentSize - 1) / kMaxFragmentSize);
+}
+
+// The size of fragment `index` of a message of `message_size` bytes: kMaxFragmentSize for
+// all but the last, which holds what is left.
+constexpr std::size_t fragment_size(std::size_t message_size, std::uint16_t index) {
+  return std::min(kMaxFragmentSize, message_size - std::size_t{index} * kMaxFragmentSize);
+}
 
 // The fixed header at the start of every rtbus datagram, followed by one fragment of a
 // message. This struct is only how the code holds it: on the wire every field sits at a

@@ -4,7 +4,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "rtbus/detail/chunk_pool.hpp"
 #include "rtbus/detail/datagram_header.hpp"
@@ -32,6 +34,9 @@ class UdpSubscription {
   [[nodiscard]] std::uint64_t stale() const noexcept { return tracker_.stale(); }
   // Datagrams thrown away unread: not rtbus's, or not this topic and message type.
   [[nodiscard]] std::uint64_t rejected() const noexcept { return rejected_; }
+  // Messages put together whole whose checksum did not match. They are not delivered, so
+  // the next message delivered counts them as lost too.
+  [[nodiscard]] std::uint64_t corrupted() const noexcept { return corrupted_; }
 
   [[nodiscard]] int fd() const noexcept { return socket_.fd(); }
   [[nodiscard]] Endpoint local_endpoint() const { return socket_.local_endpoint(); }
@@ -39,10 +44,28 @@ class UdpSubscription {
  private:
   void handle_datagram(std::size_t size);
   [[nodiscard]] bool is_ours(const DatagramHeader& header, std::size_t size) const;
+  [[nodiscard]] bool is_assembling(const DatagramHeader& header) const;
+  [[nodiscard]] bool interrupts_a_newer_message(const DatagramHeader& header) const;
+  void start_assembling(const DatagramHeader& header);
+  // Copies the fragment into place. Returns false for a fragment that is already there.
+  [[nodiscard]] bool add_fragment(const DatagramHeader& header);
+  [[nodiscard]] std::uint8_t* message_bytes() {
+    return reinterpret_cast<std::uint8_t*>(message_.data());
+  }
 
-  // The message is copied here before the callback sees it: at offset kHeaderWireSize in
-  // the datagram it is not aligned for its type. First, so its alignment costs no padding.
-  alignas(ChunkPool::kAlignment) std::array<std::uint8_t, kMaxFragmentSize> message_{};
+  // Which message the fragments in message_ belong to.
+  struct MessageId {
+    std::uint64_t publisher_id;
+    std::uint64_t sequence;
+  };
+
+  // Message storage in whole blocks of the strictest message alignment. A std::vector of an
+  // over-aligned type hands out memory with that alignment, so the callback can read the
+  // message where it was put together.
+  struct alignas(ChunkPool::kAlignment) Block {
+    std::array<std::uint8_t, ChunkPool::kAlignment> bytes;
+  };
+
   std::array<std::uint8_t, kMaxDatagramSize> datagram_{};
   UdpSocket socket_;
   std::uint64_t topic_id_;
@@ -50,6 +73,13 @@ class UdpSubscription {
   Callback callback_;
   SequenceTracker tracker_;
   std::uint64_t rejected_ = 0;
+  std::uint64_t corrupted_ = 0;
+  std::uint16_t fragment_count_;
+  std::vector<Block> message_;
+  // One flag per fragment: a fragment delivered twice must not stand in for a missing one.
+  std::vector<bool> arrived_;
+  std::uint16_t fragments_in_ = 0;
+  std::optional<MessageId> assembling_;
 };
 
 }  // namespace rtbus::detail
