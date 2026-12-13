@@ -20,6 +20,23 @@
   - The slot and chunks of a dead subscriber are taken back, including a message it was
     reading when it died.
 
+## The UDP transport
+
+For a publisher and subscribers on different hosts. `Node` does not use it yet.
+
+- **Multicast.** The publisher sends each datagram once, to a multicast group, and the network
+  copies it to every member. The publisher does not know its subscribers.
+- **One fragment per datagram.** A message is cut into fragments of up to 1423 bytes, so every
+  datagram fits a 1500-byte Ethernet frame and IP never splits it. Each datagram starts with a
+  49-byte header: topic, message type, publisher, sequence number, fragment index and count,
+  and a CRC-32 of the whole message.
+- **Reassembly.** A subscriber puts each fragment in its place, whatever order they arrive in,
+  one message at a time. A message still missing fragments when the next one starts is given
+  up.
+- **Loss is counted, not repaired (BestEffort).** Gaps in the sequence numbers count messages
+  that never arrived whole (`lost()`). A message older than the last one delivered is dropped
+  (`stale()`), and so is a reassembled message whose CRC-32 does not match (`corrupted()`).
+
 ## Limits
 
 - **Topics:** one publisher and at most 8 subscribers per topic.
@@ -43,6 +60,14 @@
   bytes. Both sides must see the same type name, size and alignment. Subscribing to a publisher
   of another type throws. A subscriber waiting for its publisher keeps waiting past one of
   another type, and reports it through `SubscriberOptions::on_error`.
+- **UDP between different machines:** a message travels as its raw bytes, so both hosts must
+  agree on byte order and on the type's size and layout.
+- **UDP message size:** at most 65,535 fragments, about 93 MB. A message arrives only if every
+  fragment does: if each datagram is lost with probability p, a message of n fragments arrives
+  with probability (1 - p)^n. Large messages over a lossy network need a reliable mode, which
+  does not exist yet.
+- **UDP network speed:** every datagram is a system call on a kernel socket. The transport is
+  aimed at robot and vehicle networks, not at the rates that need kernel bypass.
 
 ## Build presets
 
