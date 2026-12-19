@@ -1,25 +1,8 @@
 #include "rtbus/detail/datagram_header.hpp"
 
+#include "rtbus/detail/big_endian.hpp"
+
 namespace rtbus::detail {
-namespace {
-
-// Writes the low `size` bytes of `value` into out[0, size), most significant byte first.
-void write_big_endian(std::uint8_t* out, std::uint64_t value, std::size_t size) {
-  for (std::size_t i = 0; i < size; ++i) {
-    out[i] = static_cast<std::uint8_t>(value >> (8 * (size - 1 - i)));
-  }
-}
-
-// Reads in[0, size) as one number, most significant byte first.
-std::uint64_t read_big_endian(const std::uint8_t* in, std::size_t size) {
-  std::uint64_t value = 0;
-  for (std::size_t i = 0; i < size; ++i) {
-    value = (value << 8) | in[i];
-  }
-  return value;
-}
-
-}  // namespace
 
 void encode(const DatagramHeader& header, std::uint8_t* out) {
   write_big_endian(out + 0, kDatagramMagic, 4);
