@@ -16,6 +16,7 @@ add_library(rtbus
   src/byte_lock.cpp
   src/crc32.cpp
   src/datagram_header.cpp
+  src/discovery.cpp
   src/file_descriptor.cpp
   src/participant_table.cpp
   src/segment.cpp
