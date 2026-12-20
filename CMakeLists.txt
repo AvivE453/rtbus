@@ -23,6 +23,7 @@ add_library(rtbus
   src/sequence_tracker.cpp
   src/shared_memory_region.cpp
   src/shm_publisher.cpp
+  src/shm_domain.cpp
   src/shm_subscription.cpp
   src/topic_endpoint.cpp
   src/udp_publisher.cpp

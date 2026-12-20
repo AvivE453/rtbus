@@ -25,6 +25,7 @@ add_executable(rtbus_tests
   segment_test.cpp
   sequence_tracker_test.cpp
   shared_memory_region_test.cpp
+  shm_domain_test.cpp
   shm_transport_test.cpp
   topic_endpoint_test.cpp
   udp_publisher_test.cpp
