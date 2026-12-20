@@ -50,4 +50,15 @@ void UdpPublisher::publish(const void* message, std::size_t size) {
   ++header_.sequence;
 }
 
+Announcement UdpPublisher::announcement(AnnouncementKind kind, std::uint64_t shm_domain) const {
+  Announcement announcement;
+  announcement.kind = kind;
+  announcement.publisher_id = header_.publisher_id;
+  announcement.topic_id = header_.topic_id;
+  announcement.type_fingerprint = header_.type_fingerprint;
+  announcement.shm_domain = shm_domain;
+  announcement.lease_ms = static_cast<std::uint32_t>(kAnnouncementLease.count());
+  return announcement;
+}
+
 }  // namespace rtbus::detail

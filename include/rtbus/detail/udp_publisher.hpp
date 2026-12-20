@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 
+#include "rtbus/detail/announcement.hpp"
 #include "rtbus/detail/datagram_header.hpp"
 #include "rtbus/detail/message_type.hpp"
 #include "rtbus/detail/udp_socket.hpp"
@@ -24,6 +25,10 @@ class UdpPublisher {
   // Messages not sent whole because the kernel's send queue was full. Their sequence numbers
   // are used up all the same, so subscribers count them as lost.
   [[nodiscard]] std::uint64_t unsent() const noexcept { return unsent_; }
+
+  // What discovery tells others about this publisher: the ids its messages carry, the shm
+  // domain of the process it runs in, and a lease of kAnnouncementLease.
+  [[nodiscard]] Announcement announcement(AnnouncementKind kind, std::uint64_t shm_domain) const;
 
  private:
   UdpSocket socket_;

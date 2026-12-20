@@ -161,5 +161,27 @@ TEST(UdpPublisherTest, TwoPublishersGetDifferentIds) {
   EXPECT_NE(second_h->publisher_id, first_h->publisher_id);
 }
 
+// The ids are compared with a real message's header, not with fixed values: a subscriber
+// will tie the two together by them.
+TEST(UdpPublisherTest, AnnouncesTheIdsItsMessagesCarry) {
+  const UdpSocket listener = listen();
+  UdpPublisher publisher("pose", int_type, listener.local_endpoint(), loopback);
+  const int value = 0;
+  publisher.publish(&value, sizeof(value));
+  const std::optional<DatagramHeader> header = receive_header(listener);
+  if (!header) {
+    FAIL() << "a message was published, none arrived";
+  }
+
+  const Announcement announcement = publisher.announcement(AnnouncementKind::kGoodbye, 0xD0);
+
+  EXPECT_EQ(announcement.kind, AnnouncementKind::kGoodbye);
+  EXPECT_EQ(announcement.publisher_id, header->publisher_id);
+  EXPECT_EQ(announcement.topic_id, header->topic_id);
+  EXPECT_EQ(announcement.type_fingerprint, header->type_fingerprint);
+  EXPECT_EQ(announcement.shm_domain, 0xD0u);
+  EXPECT_EQ(announcement.lease_ms, 300u);
+}
+
 }  // namespace
 }  // namespace rtbus::detail
