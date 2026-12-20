@@ -36,6 +36,18 @@ For a publisher and subscribers on different hosts. `Node` does not use it yet.
 - **Loss is counted, not repaired (BestEffort).** Gaps in the sequence numbers count messages
   that never arrived whole (`lost()`). A message older than the last one delivered is dropped
   (`stale()`), and so is a reassembled message whose CRC-32 does not match (`corrupted()`).
+- **Topic addresses come from topic names.** A topic's multicast group and port are worked out
+  from a hash of its name: a group in `239.192.0.0/14` and a port from 7410 to 8409. A
+  publisher and its subscribers meet there without asking anyone.
+- **Discovery.** A thread on the group `239.255.0.1:7400` announces a node's publishers every
+  100 ms and listens to everyone else's announcements. An announcement is 42 bytes: publisher,
+  topic, message type, shared-memory domain and lease. A publisher not heard from for its
+  lease (300 ms, three announcements) is taken for dead, and one that closes cleanly says
+  goodbye at once.
+- **Shared-memory domain.** Two processes can share memory only on one kernel and with the same
+  `/dev/shm` mounted. The domain is a hash of the kernel's boot id and the device number of
+  `/dev/shm`, so two containers on one host, each with a `/dev/shm` of its own, are told apart
+  as two hosts are. A host id would wrongly put them together.
 
 ## Limits
 
@@ -68,6 +80,17 @@ For a publisher and subscribers on different hosts. `Node` does not use it yet.
   does not exist yet.
 - **UDP network speed:** every datagram is a system call on a kernel socket. The transport is
   aimed at robot and vehicle networks, not at the rates that need kernel bypass.
+- **UDP topic addresses:** two topics can hash to the same group; among 100 topics, the chance
+  that some pair does is about 2%. Every datagram carries its topic's id, so a subscriber drops
+  the other topic's datagrams. The cost is traffic, not wrong messages.
+- **UDP and one publisher per topic:** shared memory enforces it, since a second publisher
+  cannot create the topic's segment. Over UDP nothing enforces it yet: a second host publishing
+  the same topic would mix its messages with the first one's.
+- **No security:** messages are neither authenticated nor encrypted. Anyone on the network can
+  read them or send forged ones. rtbus is meant for a closed network, such as the one inside a
+  robot.
+- **Threads:** each subscriber has a thread of its own. Idle, it sleeps in the kernel and uses
+  no CPU. A process with hundreds of busy subscribers has not been measured.
 
 ## Build presets
 

@@ -11,8 +11,7 @@
 namespace rtbus {
 
 // One named participant in the system. Topics are shared by every process on the machine:
-// each topic is a shared-memory segment named after it. The node's name will identify it in
-// discovery (phase 3).
+// each topic is a shared-memory segment named after it.
 class Node {
  public:
   explicit Node(std::string name) : name_(std::move(name)) {}
