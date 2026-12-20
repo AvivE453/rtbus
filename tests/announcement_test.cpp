@@ -20,7 +20,7 @@ Announcement distinct_announcement() {
   announcement.publisher_id = 0x1112131415161718;
   announcement.topic_id = 0x2122232425262728;
   announcement.type_fingerprint = 0x3132333435363738;
-  announcement.host_id = 0x4142434445464748;
+  announcement.shm_domain = 0x4142434445464748;
   announcement.lease_ms = 0x51525354;
   return announcement;
 }
@@ -37,7 +37,7 @@ TEST(AnnouncementTest, EncodesEveryFieldAtItsOffsetMostSignificantByteFirst) {
       0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,  // publisher_id
       0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28,  // topic_id
       0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38,  // type_fingerprint
-      0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48,  // host_id
+      0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48,  // shm_domain
       0x51, 0x52, 0x53, 0x54,                          // lease_ms
   };
   EXPECT_EQ(bytes, expected);
@@ -59,7 +59,7 @@ TEST(AnnouncementTest, DecodeReturnsEveryFieldThatWasEncodedForBothKinds) {
     EXPECT_EQ(decoded->publisher_id, original.publisher_id);
     EXPECT_EQ(decoded->topic_id, original.topic_id);
     EXPECT_EQ(decoded->type_fingerprint, original.type_fingerprint);
-    EXPECT_EQ(decoded->host_id, original.host_id);
+    EXPECT_EQ(decoded->shm_domain, original.shm_domain);
     EXPECT_EQ(decoded->lease_ms, original.lease_ms);
   }
 }

@@ -15,7 +15,7 @@ namespace rtbus::detail {
 //    6  publisher_id      8
 //   14  topic_id          8
 //   22  type_fingerprint  8
-//   30  host_id           8
+//   30  shm_domain        8
 //   38  lease_ms          4
 //   42  (end)
 inline constexpr std::uint32_t kAnnouncementMagic = 0x52544244;  // "RTBD" in ASCII
@@ -35,14 +35,14 @@ enum class AnnouncementKind : std::uint8_t {
 };
 
 // What a publisher tells the discovery group again and again while it lives: that it
-// publishes topic_id with type_fingerprint from host_id. A subscriber that hears nothing
-// from it for lease_ms takes it for dead.
+// publishes topic_id with type_fingerprint, and which shared memory it can reach (see
+// shm_domain()). A subscriber that hears nothing from it for lease_ms takes it for dead.
 struct Announcement {
   AnnouncementKind kind = AnnouncementKind::kAlive;
   std::uint64_t publisher_id = 0;
   std::uint64_t topic_id = 0;
   std::uint64_t type_fingerprint = 0;
-  std::uint64_t host_id = 0;
+  std::uint64_t shm_domain = 0;
   std::uint32_t lease_ms = 0;
 };
 

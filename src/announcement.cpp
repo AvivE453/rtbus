@@ -19,7 +19,7 @@ void encode(const Announcement& announcement, std::uint8_t* out) {
   write_big_endian(out + 6, announcement.publisher_id, 8);
   write_big_endian(out + 14, announcement.topic_id, 8);
   write_big_endian(out + 22, announcement.type_fingerprint, 8);
-  write_big_endian(out + 30, announcement.host_id, 8);
+  write_big_endian(out + 30, announcement.shm_domain, 8);
   write_big_endian(out + 38, announcement.lease_ms, 4);
 }
 
@@ -35,7 +35,7 @@ std::optional<Announcement> decode_announcement(const std::uint8_t* data, std::s
   announcement.publisher_id = read_big_endian(data + 6, 8);
   announcement.topic_id = read_big_endian(data + 14, 8);
   announcement.type_fingerprint = read_big_endian(data + 22, 8);
-  announcement.host_id = read_big_endian(data + 30, 8);
+  announcement.shm_domain = read_big_endian(data + 30, 8);
   announcement.lease_ms = static_cast<std::uint32_t>(read_big_endian(data + 38, 4));
   return announcement;
 }

@@ -23,7 +23,7 @@ Announcement alive(std::uint64_t publisher_id) {
   Announcement announcement;
   announcement.kind = AnnouncementKind::kAlive;
   announcement.publisher_id = publisher_id;
-  announcement.host_id = 0xAB;
+  announcement.shm_domain = 0xAB;
   announcement.lease_ms = 300;
   return announcement;
 }
@@ -50,7 +50,7 @@ TEST(ParticipantTableTest, FindsAPublisherThatAnnouncedItself) {
     FAIL() << "a publisher that just announced itself must be found";
   }
   EXPECT_EQ(found->publisher_id, 7u);
-  EXPECT_EQ(found->host_id, 0xABu);
+  EXPECT_EQ(found->shm_domain, 0xABu);
 }
 
 TEST(ParticipantTableTest, DoesNotFindAPublisherItNeverHeardFrom) {
