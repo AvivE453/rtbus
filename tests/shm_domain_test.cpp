@@ -7,7 +7,12 @@
 #include <unistd.h>
 
 #include <cstdint>
+#include <cstring>
 #include <optional>
+#include <system_error>
+
+#include "rtbus/shared_memory_region.hpp"
+#include "unique_shm_name.hpp"
 
 namespace rtbus::detail {
 namespace {
@@ -15,11 +20,23 @@ namespace {
 enum class ShmView : std::uint8_t { kOurs, kItsOwn };
 
 constexpr int kNoPrivateShm = 2;
+constexpr std::uint64_t kMarker = 0x5EED5EED5EED5EED;
 
-// Forks a child, gives it a /dev/shm of its own if asked (as a container gets), and returns
-// the domain it computes. Returns nullopt if this machine does not let an unprivileged
-// process mount one. The test must be single-threaded when it forks.
-std::optional<std::uint64_t> domain_of_a_child(ShmView view) {
+// What a forked child found: the domain it computed, and whether it could open the shared
+// memory region the test created and read the marker written there.
+struct ChildView {
+  std::uint64_t domain = 0;
+  bool reads_our_memory = false;
+};
+
+// Forks a child, gives it a /dev/shm of its own if asked (as a container gets), and reports
+// what it sees. Returns nullopt if this machine does not let an unprivileged process mount
+// one. The test must be single-threaded when it forks.
+std::optional<ChildView> look_from_a_child(ShmView view) {
+  const SharedMemoryRegion ours =
+      SharedMemoryRegion::create(test_support::unique_shm_name(), sizeof(kMarker));
+  std::memcpy(ours.data(), &kMarker, sizeof(kMarker));
+
   int ends[2];
   if (::pipe(ends) != 0) {
     return std::nullopt;
@@ -35,36 +52,53 @@ std::optional<std::uint64_t> domain_of_a_child(ShmView view) {
          ::mount("tmpfs", "/dev/shm", "tmpfs", 0, nullptr) != 0)) {
       ::_exit(kNoPrivateShm);
     }
-    const std::uint64_t domain = shm_domain();
-    const bool sent = ::write(ends[1], &domain, sizeof(domain)) == sizeof(domain);
+    ChildView seen;
+    seen.domain = shm_domain();
+    try {
+      const SharedMemoryRegion theirs = SharedMemoryRegion::open(ours.name());
+      std::uint64_t marker = 0;
+      std::memcpy(&marker, theirs.data(), sizeof(marker));
+      seen.reads_our_memory = marker == kMarker;
+    } catch (const std::system_error&) {
+      seen.reads_our_memory = false;
+    }
+    const bool sent = ::write(ends[1], &seen, sizeof(seen)) == sizeof(seen);
+    // _exit, not return: no destructor runs here, so the child does not unlink our region.
     ::_exit(sent ? 0 : 1);
   }
   ::close(ends[1]);
-  std::uint64_t domain = 0;
-  const bool received = ::read(ends[0], &domain, sizeof(domain)) == sizeof(domain);
+  ChildView seen;
+  const bool received = ::read(ends[0], &seen, sizeof(seen)) == sizeof(seen);
   ::close(ends[0]);
   int status = 0;
   ::waitpid(pid, &status, 0);
   if (!received) {
     return std::nullopt;
   }
-  return domain;
+  return seen;
 }
 
 TEST(ShmDomainTest, GivesTheSameDomainEveryTime) { EXPECT_EQ(shm_domain(), shm_domain()); }
 
-TEST(ShmDomainTest, AnotherProcessThatSeesOurShmGetsOurDomain) {
-  EXPECT_EQ(domain_of_a_child(ShmView::kOurs), shm_domain());
+TEST(ShmDomainTest, AProcessThatSharesOurMemoryGetsOurDomain) {
+  const std::optional<ChildView> child = look_from_a_child(ShmView::kOurs);
+  if (!child) {
+    FAIL() << "the child did not report back";
+  }
+
+  EXPECT_TRUE(child->reads_our_memory);
+  EXPECT_EQ(child->domain, shm_domain());
 }
 
 // The container case: the same kernel, so the same boot id, but another /dev/shm.
-TEST(ShmDomainTest, AProcessWithAShmOfItsOwnGetsAnotherDomain) {
-  const std::optional<std::uint64_t> theirs = domain_of_a_child(ShmView::kItsOwn);
-  if (!theirs) {
+TEST(ShmDomainTest, AProcessThatCannotReachOurMemoryGetsAnotherDomain) {
+  const std::optional<ChildView> child = look_from_a_child(ShmView::kItsOwn);
+  if (!child) {
     GTEST_SKIP() << "this machine does not let an unprivileged process mount a /dev/shm";
   }
 
-  EXPECT_NE(*theirs, shm_domain());
+  EXPECT_FALSE(child->reads_our_memory);
+  EXPECT_NE(child->domain, shm_domain());
 }
 
 // The other machine or virtual machine case: another kernel, so another boot id, even if
