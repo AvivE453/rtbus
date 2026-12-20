@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -20,6 +21,11 @@ namespace rtbus::detail {
 inline constexpr std::uint32_t kAnnouncementMagic = 0x52544244;  // "RTBD" in ASCII
 inline constexpr std::uint8_t kAnnouncementVersion = 1;
 inline constexpr std::size_t kAnnouncementWireSize = 42;
+
+// How often a publisher announces itself, and the lease it asks for: three periods, so a
+// publisher is given up on only after three announcements in a row are lost.
+inline constexpr std::chrono::milliseconds kAnnouncementPeriod{100};
+inline constexpr std::chrono::milliseconds kAnnouncementLease = 3 * kAnnouncementPeriod;
 
 enum class AnnouncementKind : std::uint8_t {
   kAlive = 0,

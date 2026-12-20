@@ -17,6 +17,7 @@ add_library(rtbus
   src/crc32.cpp
   src/datagram_header.cpp
   src/file_descriptor.cpp
+  src/participant_table.cpp
   src/segment.cpp
   src/segment_connection.cpp
   src/sequence_tracker.cpp
