@@ -18,6 +18,7 @@ add_library(rtbus
   src/datagram_header.cpp
   src/discovery.cpp
   src/file_descriptor.cpp
+  src/network_publisher.cpp
   src/participant_table.cpp
   src/segment.cpp
   src/segment_connection.cpp

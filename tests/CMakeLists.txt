@@ -21,6 +21,7 @@ add_executable(rtbus_tests
   file_descriptor_test.cpp
   index_ring_test.cpp
   message_type_test.cpp
+  node_network_test.cpp
   node_test.cpp
   participant_table_test.cpp
   segment_test.cpp

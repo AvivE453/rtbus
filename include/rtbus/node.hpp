@@ -24,6 +24,7 @@ class Node {
   // std::system_error if no network interface of this host has it.
   explicit Node(std::string name, const NodeOptions& options = {})
       : name_(std::move(name)),
+        interface_address_(options.interface_address),
         shm_domain_(detail::shm_domain()),
         discovery_(std::make_shared<detail::Discovery>(
             detail::Endpoint{detail::kDiscoveryAddress, options.discovery_port},
@@ -35,7 +36,7 @@ class Node {
   // [A-Za-z0-9_.-], and std::runtime_error if the topic already has a live publisher.
   template <typename T>
   [[nodiscard]] Publisher<T> advertise(const std::string& topic) {
-    return Publisher<T>(topic);
+    return Publisher<T>(topic, discovery_, shm_domain_, interface_address_);
   }
 
   // The callback runs on the subscriber's own thread. The subscriber connects to the topic's
@@ -52,6 +53,7 @@ class Node {
 
  private:
   std::string name_;
+  std::string interface_address_;
   // Worked out once: it reads two files, and cannot change while the process runs.
   std::uint64_t shm_domain_;
   // Shared, not owned: the Node's publishers and subscribers share it too, so a Node

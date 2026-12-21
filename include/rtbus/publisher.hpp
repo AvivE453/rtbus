@@ -8,7 +8,9 @@
 #include <string>
 #include <utility>
 
+#include "rtbus/detail/discovery.hpp"
 #include "rtbus/detail/message_type.hpp"
+#include "rtbus/detail/network_publisher.hpp"
 #include "rtbus/detail/segment.hpp"
 #include "rtbus/detail/shm_publisher.hpp"
 #include "rtbus/loan.hpp"
@@ -17,7 +19,9 @@ namespace rtbus {
 
 class Node;
 
-// Sends messages of type T on one topic, through shared memory. Created by Node::advertise().
+// Sends messages of type T on one topic: through shared memory to the subscribers that can
+// reach it, and over UDP as well while a subscriber that cannot is alive. Created by
+// Node::advertise().
 // A topic has one publisher at a time. Publishing never waits for subscribers: a subscriber
 // that falls behind loses its oldest queued messages instead.
 // Use a Publisher from one thread at a time. Move-only.
@@ -47,7 +51,11 @@ class Publisher {
       throw std::invalid_argument("rtbus: a loan can only be published by its own publisher");
     }
     loan.publisher_ = nullptr;
+    // Shared memory first, so subscribers on this host do not wait while the message is cut
+    // into datagrams. The chunk stays as it is meanwhile: only this publisher writes chunks,
+    // and only in a later loan().
     core_->publish(loan.chunk_);
+    network_->publish(core_->payload(loan.chunk_), sizeof(T));
   }
 
   // Copies `message` into a loan and publishes it.
@@ -63,10 +71,17 @@ class Publisher {
  private:
   friend class Node;
 
-  explicit Publisher(const std::string& topic)
-      : core_(std::make_unique<detail::ShmPublisher>(topic, detail::message_type<T>())) {}
+  Publisher(const std::string& topic, std::shared_ptr<detail::Discovery> discovery,
+            std::uint64_t shm_domain, const std::string& interface_address)
+      : core_(std::make_unique<detail::ShmPublisher>(topic, detail::message_type<T>())),
+        network_(std::make_unique<detail::NetworkPublisher>(topic, detail::message_type<T>(),
+                                                            std::move(discovery), shm_domain,
+                                                            interface_address)) {}
 
+  // First: it checks the topic name, and refuses a topic that already has a live publisher
+  // before anything is announced.
   std::unique_ptr<detail::ShmPublisher> core_;
+  std::unique_ptr<detail::NetworkPublisher> network_;
 };
 
 }  // namespace rtbus
