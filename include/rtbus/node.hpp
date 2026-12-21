@@ -1,9 +1,14 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 
+#include "rtbus/detail/discovery.hpp"
+#include "rtbus/detail/shm_domain.hpp"
+#include "rtbus/node_options.hpp"
 #include "rtbus/publisher.hpp"
 #include "rtbus/subscriber.hpp"
 #include "rtbus/subscriber_options.hpp"
@@ -11,10 +16,18 @@
 namespace rtbus {
 
 // One named participant in the system. Topics are shared by every process on the machine:
-// each topic is a shared-memory segment named after it.
+// each topic is a shared-memory segment named after it. A Node runs a discovery thread that
+// tells other Nodes, on this host and beyond, which publishers and subscribers it has.
 class Node {
  public:
-  explicit Node(std::string name) : name_(std::move(name)) {}
+  // Throws std::invalid_argument if options.interface_address is not an IPv4 address, and
+  // std::system_error if no network interface of this host has it.
+  explicit Node(std::string name, const NodeOptions& options = {})
+      : name_(std::move(name)),
+        shm_domain_(detail::shm_domain()),
+        discovery_(std::make_shared<detail::Discovery>(
+            detail::Endpoint{detail::kDiscoveryAddress, options.discovery_port},
+            options.interface_address)) {}
 
   [[nodiscard]] const std::string& name() const { return name_; }
 
@@ -39,6 +52,11 @@ class Node {
 
  private:
   std::string name_;
+  // Worked out once: it reads two files, and cannot change while the process runs.
+  std::uint64_t shm_domain_;
+  // Shared, not owned: the Node's publishers and subscribers share it too, so a Node
+  // destroyed before them does not take discovery away from them.
+  std::shared_ptr<detail::Discovery> discovery_;
 };
 
 }  // namespace rtbus

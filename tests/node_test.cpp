@@ -9,6 +9,7 @@
 #include <future>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -424,6 +425,22 @@ TEST(NodeTest, ConcurrentTopicsLoseNothingUncounted) {
     EXPECT_TRUE(tallies[i].in_order) << "subscriber " << i;
     EXPECT_EQ(tallies[i].received + subscribers[i].dropped(), kMessages) << "subscriber " << i;
   }
+}
+
+TEST(NodeTest, ANodeWhoseInterfaceAddressIsNotAnIPv4AddressThrows) {
+  NodeOptions options;
+  options.interface_address = "eth0";
+
+  EXPECT_THROW({ const Node node("node", options); }, std::invalid_argument);
+}
+
+// 192.0.2.0/24 is set aside for documentation (RFC 5737), so no interface of a real host has
+// one of its addresses.
+TEST(NodeTest, ANodeOnAnAddressNoInterfaceOfThisHostHasThrows) {
+  NodeOptions options;
+  options.interface_address = "192.0.2.1";
+
+  EXPECT_THROW({ const Node node("node", options); }, std::system_error);
 }
 
 }  // namespace

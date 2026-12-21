@@ -14,11 +14,10 @@
 
 namespace rtbus::detail {
 
-// Where every participant sends and hears announcements. 7400 is the port DDS starts its own
-// discovery at; 239.255.0.0/16 is the narrowest administratively scoped range (RFC 2365),
-// which routers keep local.
+// Where every participant sends and hears announcements, on NodeOptions::discovery_port.
+// 239.255.0.0/16 is the narrowest administratively scoped range (RFC 2365), which routers
+// keep local.
 inline constexpr const char* kDiscoveryAddress = "239.255.0.1";
-inline constexpr std::uint16_t kDiscoveryPort = 7400;
 
 // One Node's part in discovery: a thread that announces the Node's publishers and
 // subscribers every kAnnouncementPeriod, and listens to every participant's announcements to
@@ -29,7 +28,7 @@ class Discovery {
   // in no order.
   using TopicCallback = std::function<void(const std::vector<Announcement>& alive)>;
 
-  // Starts the thread. `group` is {kDiscoveryAddress, kDiscoveryPort} outside tests, which
+  // Starts the thread. `group` is kDiscoveryAddress on the Node's discovery port; tests
   // pass port 0 to get a free port of their own.
   Discovery(const Endpoint& group, const std::string& interface_address);
 
