@@ -9,6 +9,7 @@
 #include <cstring>
 #include <optional>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -231,6 +232,31 @@ TEST_F(NodeNetworkTest, DestroyingAMovedFromPublisherSaysNoGoodbye) {
   EXPECT_GE(alive_heard, 2);
 }
 
+// The shared-memory side is built first and refuses a topic that already has a live
+// publisher, so the refused one never reaches the network: an Alive and a Goodbye for a
+// publisher that never was would show subscribers elsewhere two publishers for a moment.
+TEST_F(NodeNetworkTest, APublisherRefusedForATakenTopicAnnouncesNothing) {
+  const std::string topic = unique_topic("pose");
+  Node node("node", options());
+  const Publisher<Pose> first = node.advertise<Pose>(topic);
+  const std::optional<Announcement> alive = next_announcement(topic);
+  if (!alive) {
+    FAIL() << "the first publisher was not announced";
+  }
+  const std::uint64_t first_id = alive->id;
+
+  EXPECT_THROW(static_cast<void>(node.advertise<Pose>(topic)), std::runtime_error);
+
+  const Clock::time_point start = Clock::now();
+  while (Clock::now() - start < detail::kAnnouncementPeriod * 5 / 2) {
+    const std::optional<Announcement> heard = next_announcement(topic);
+    if (!heard) {
+      FAIL() << "the first publisher fell silent";
+    }
+    EXPECT_EQ(heard->id, first_id);
+  }
+}
+
 TEST_F(NodeNetworkTest, MessagesGoOverUdpWhileASubscriberElsewhereLives) {
   const std::string topic = unique_topic("pose");
   const UdpSocket network = UdpSocket::join(detail::topic_endpoint(topic), loopback);
@@ -257,7 +283,8 @@ TEST_F(NodeNetworkTest, MessagesGoOverUdpWhileASubscriberElsewhereLives) {
 // and a publisher elsewhere reads nothing. The messages published while only those three are
 // known carry sequence 1 to 3; once a subscriber elsewhere is announced, behind them on the
 // same socket so discovery hears it last, the first message that goes out must be a later
-// one.
+// one. It must also be the publisher's first datagram: a skipped message uses up no
+// sequence number, or a subscriber joining late would count it as lost.
 TEST_F(NodeNetworkTest, NothingGoesOverUdpForSubscribersHereOrOfAnotherTypeOrPublishers) {
   const std::string topic = unique_topic("pose");
   const UdpSocket network = UdpSocket::join(detail::topic_endpoint(topic), loopback);
@@ -277,6 +304,12 @@ TEST_F(NodeNetworkTest, NothingGoesOverUdpForSubscribersHereOrOfAnotherTypeOrPub
   const std::vector<std::uint8_t> datagram = publish_until_one_arrives(publisher, network, 100);
 
   EXPECT_GE(pose_in(datagram).sequence, 100u);
+  const std::optional<detail::DatagramHeader> header =
+      detail::decode(datagram.data(), datagram.size());
+  if (!header) {
+    FAIL() << "what arrived is not a message datagram";
+  }
+  EXPECT_EQ(header->sequence, 0u);
 }
 
 // The subscriber announced itself once, long before: only the call watch() makes at once
@@ -314,6 +347,25 @@ TEST_F(NodeNetworkTest, UdpStopsWhenTheSubscriberElsewhereSaysGoodbye) {
   }
 
   EXPECT_FALSE(receive(network, kSettle));
+}
+
+// Whether to send comes from everyone alive on the topic, not from who just left. The
+// goodbye goes out behind both Alives on the same socket, so discovery has heard both first.
+TEST_F(NodeNetworkTest, UdpGoesOnWhileAnotherSubscriberElsewhereLives) {
+  const std::string topic = unique_topic("pose");
+  const UdpSocket network = UdpSocket::join(detail::topic_endpoint(topic), loopback);
+  Node node("node", options());
+  Publisher<Pose> publisher = node.advertise<Pose>(topic);
+  const std::uint64_t leaving = announce_subscriber(topic, elsewhere_);
+  static_cast<void>(announce_subscriber(topic, elsewhere_));
+  static_cast<void>(publish_until_one_arrives(publisher, network));
+
+  say_goodbye(topic, leaving);
+  std::this_thread::sleep_for(kSettle);
+  forget_what_was_heard(network);
+  publisher.publish(Pose{});
+
+  EXPECT_TRUE(receive(network, kSettle));
 }
 
 TEST_F(NodeNetworkTest, UdpStopsWhenTheSubscriberElsewhereFallsSilent) {
