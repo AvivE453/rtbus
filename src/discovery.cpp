@@ -25,12 +25,10 @@ FileDescriptor make_eventfd() {
 
 }  // namespace
 
-Discovery::Discovery(const Endpoint& group, const std::string& interface_address,
-                     DepartedCallback on_departed)
+Discovery::Discovery(const Endpoint& group, const std::string& interface_address)
     : listener_(UdpSocket::join(group, interface_address)),
       group_{group.address, listener_.local_endpoint().port},
       sender_(UdpSocket::multicast_sender(interface_address)),
-      on_departed_(std::move(on_departed)),
       stop_(make_eventfd()),
       thread_([this] { run(); }) {}
 
@@ -41,8 +39,8 @@ Discovery::~Discovery() {
   thread_.join();
 
   // Only now that the thread is gone: an Alive sent after the goodbye would bring the
-  // publisher back to life in other tables until its lease ran out.
-  const std::lock_guard<std::mutex> lock(mutex_);
+  // participant back to life in other tables until its lease ran out.
+  const std::lock_guard<std::mutex> lock(announcements_mutex_);
   for (Announcement announcement : announcements_) {
     announcement.kind = AnnouncementKind::kGoodbye;
     send(announcement);
@@ -50,13 +48,13 @@ Discovery::~Discovery() {
 }
 
 void Discovery::announce(const Announcement& announcement) {
-  const std::lock_guard<std::mutex> lock(mutex_);
+  const std::lock_guard<std::mutex> lock(announcements_mutex_);
   announcements_.push_back(announcement);
   send(announcement);
 }
 
 void Discovery::withdraw(std::uint64_t id) {
-  const std::lock_guard<std::mutex> lock(mutex_);
+  const std::lock_guard<std::mutex> lock(announcements_mutex_);
   const auto it = std::find_if(announcements_.begin(), announcements_.end(),
                                [id](const Announcement& announced) { return announced.id == id; });
   if (it == announcements_.end()) {
@@ -66,6 +64,22 @@ void Discovery::withdraw(std::uint64_t id) {
   announcements_.erase(it);
   goodbye.kind = AnnouncementKind::kGoodbye;
   send(goodbye);
+}
+
+std::uint64_t Discovery::watch(std::uint64_t topic_id, TopicCallback callback) {
+  const std::lock_guard<std::mutex> lock(table_mutex_);
+  const std::uint64_t id = next_watch_id_++;
+  watchers_.push_back(Watcher{id, topic_id, std::move(callback)});
+  watchers_.back().callback(table_.alive_on(topic_id));
+  return id;
+}
+
+void Discovery::unwatch(std::uint64_t watch_id) {
+  const std::lock_guard<std::mutex> lock(table_mutex_);
+  watchers_.erase(
+      std::remove_if(watchers_.begin(), watchers_.end(),
+                     [watch_id](const Watcher& watcher) { return watcher.id == watch_id; }),
+      watchers_.end());
 }
 
 void Discovery::run() {
@@ -94,31 +108,55 @@ void Discovery::run() {
 }
 
 void Discovery::tick(Clock::time_point now) {
-  {
-    const std::lock_guard<std::mutex> lock(mutex_);
-    for (const Announcement& announcement : announcements_) {
-      send(announcement);
-    }
-  }
-  for (const std::uint64_t id : table_.expire(now)) {
-    on_departed_(id);
+  send_all();
+  const std::lock_guard<std::mutex> lock(table_mutex_);
+  for (const Announcement& expired : table_.expire(now)) {
+    notify(expired.topic_id);
   }
 }
 
 void Discovery::receive_announcements(Clock::time_point now) {
-  // One byte over an announcement: a longer datagram, cut short here, still shows as too
-  // long, and decode_announcement() rejects it.
-  std::array<std::uint8_t, kAnnouncementWireSize + 1> datagram{};
-  while (const std::optional<std::size_t> size =
-             listener_.receive(datagram.data(), datagram.size())) {
-    const std::optional<Announcement> announcement = decode_announcement(datagram.data(), *size);
-    if (!announcement) {
-      continue;
+  bool heard_a_newcomer = false;
+  {
+    const std::lock_guard<std::mutex> lock(table_mutex_);
+    // One byte over an announcement: a longer datagram, cut short here, still shows as too
+    // long, and decode_announcement() rejects it.
+    std::array<std::uint8_t, kAnnouncementWireSize + 1> datagram{};
+    while (const std::optional<std::size_t> size =
+               listener_.receive(datagram.data(), datagram.size())) {
+      const std::optional<Announcement> announcement = decode_announcement(datagram.data(), *size);
+      if (!announcement) {
+        continue;
+      }
+      if (announcement->kind == AnnouncementKind::kAlive && !table_.find(announcement->id)) {
+        heard_a_newcomer = true;
+      }
+      table_.on_announcement(*announcement, now);
+      notify(announcement->topic_id);
     }
-    table_.on_announcement(*announcement, now);
-    if (announcement->kind == AnnouncementKind::kGoodbye) {
-      on_departed_(announcement->id);
+  }
+  // Otherwise the newcomer would learn of this Node's participants only at the next tick,
+  // up to a period from now, and a subscriber elsewhere would throw away a publisher's
+  // first messages until then, not knowing yet whose they are. This Node's own new
+  // participants, heard back, count as newcomers too: one extra round, not worth a check.
+  if (heard_a_newcomer) {
+    send_all();
+  }
+}
+
+void Discovery::notify(std::uint64_t topic_id) {
+  const std::vector<Announcement> alive = table_.alive_on(topic_id);
+  for (const Watcher& watcher : watchers_) {
+    if (watcher.topic_id == topic_id) {
+      watcher.callback(alive);
     }
+  }
+}
+
+void Discovery::send_all() {
+  const std::lock_guard<std::mutex> lock(announcements_mutex_);
+  for (const Announcement& announcement : announcements_) {
+    send(announcement);
   }
 }
 

@@ -13,11 +13,11 @@ void ParticipantTable::on_announcement(const Announcement& announcement, Clock::
   entries_.insert_or_assign(announcement.id, Entry{announcement, lease_ends});
 }
 
-std::vector<std::uint64_t> ParticipantTable::expire(Clock::time_point now) {
-  std::vector<std::uint64_t> expired;
+std::vector<Announcement> ParticipantTable::expire(Clock::time_point now) {
+  std::vector<Announcement> expired;
   for (auto it = entries_.begin(); it != entries_.end();) {
     if (it->second.lease_ends <= now) {
-      expired.push_back(it->first);
+      expired.push_back(it->second.announcement);
       it = entries_.erase(it);
     } else {
       ++it;
@@ -32,6 +32,17 @@ std::optional<Announcement> ParticipantTable::find(std::uint64_t id) const {
     return std::nullopt;
   }
   return it->second.announcement;
+}
+
+std::vector<Announcement> ParticipantTable::alive_on(std::uint64_t topic_id) const {
+  std::vector<Announcement> alive;
+  for (const auto& id_and_entry : entries_) {
+    const Announcement& announcement = id_and_entry.second.announcement;
+    if (announcement.topic_id == topic_id) {
+      alive.push_back(announcement);
+    }
+  }
+  return alive;
 }
 
 }  // namespace rtbus::detail

@@ -3,17 +3,17 @@
 #include <gtest/gtest.h>
 #include <poll.h>
 
-#include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
 #include <thread>
 #include <vector>
-
-#include "collector.hpp"
 
 namespace rtbus::detail {
 namespace {
@@ -25,17 +25,68 @@ const std::string loopback = "127.0.0.1";
 // Port 0: each test gets a free port of its own, so tests running side by side, or a real
 // rtbus process on port 7400, are not heard.
 const Endpoint fresh_group{"239.255.0.1", 0};
+constexpr std::uint64_t kTopic = 1;
 
-Announcement alive(std::uint64_t id) {
+Announcement alive(std::uint64_t id, Role role = Role::kPublisher, std::uint64_t topic = kTopic) {
   Announcement announcement;
   announcement.kind = AnnouncementKind::kAlive;
+  announcement.role = role;
   announcement.id = id;
-  announcement.topic_id = 1;
+  announcement.topic_id = topic;
   announcement.type_fingerprint = 2;
   announcement.shm_domain = 3;
   announcement.lease_ms = static_cast<std::uint32_t>(kAnnouncementLease.count());
   return announcement;
 }
+
+// What a watcher has been told about its topic, kept so a test can wait for it. It waits
+// without a timeout, like test_support::Collector: GCC 10's tsan reports a false "double
+// lock" in condition_variable::wait_for, and a hang still fails through the ctest TIMEOUT.
+class WatchedTopic {
+ public:
+  Discovery::TopicCallback callback() {
+    return [this](const std::vector<Announcement>& alive) {
+      std::set<std::uint64_t> ids;
+      for (const Announcement& announcement : alive) {
+        ids.insert(announcement.id);
+      }
+      const std::lock_guard<std::mutex> lock(mutex_);
+      ever_.insert(ids.begin(), ids.end());
+      latest_ = std::move(ids);
+      ++calls_;
+      changed_.notify_all();
+    };
+  }
+
+  // Waits until the watcher was last told that exactly `ids` are alive.
+  void wait_until_alive(const std::set<std::uint64_t>& ids) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    changed_.wait(lock, [&] { return latest_ == ids; });
+  }
+
+  std::set<std::uint64_t> alive() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return latest_;
+  }
+
+  // Every id the watcher was ever told of.
+  std::set<std::uint64_t> ever() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return ever_;
+  }
+
+  int calls() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return calls_;
+  }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable changed_;
+  std::set<std::uint64_t> latest_;
+  std::set<std::uint64_t> ever_;
+  int calls_ = 0;
+};
 
 // The next announcement on `socket`, or nullopt if none arrives within a second.
 std::optional<Announcement> receive_announcement(const UdpSocket& socket) {
@@ -61,8 +112,8 @@ void forget_what_was_heard(const UdpSocket& socket) {
   }
 }
 
-// The publishers `socket` hears announced alive over two and a half periods: every
-// publisher still announced is heard at least twice.
+// The participants `socket` hears announced alive over two and a half periods: every
+// participant still announced is heard at least twice.
 std::set<std::uint64_t> announced_alive(const UdpSocket& socket) {
   std::set<std::uint64_t> heard;
   const Clock::time_point start = Clock::now();
@@ -78,7 +129,7 @@ std::set<std::uint64_t> announced_alive(const UdpSocket& socket) {
 // Half a period in, the thread's first tick is behind and its next one half a period away,
 // so an announcement heard within a quarter period was sent by announce() itself.
 TEST(DiscoveryTest, AnnouncesAPublisherAtOnce) {
-  Discovery discovery(fresh_group, loopback, [](std::uint64_t) {});
+  Discovery discovery(fresh_group, loopback);
   const UdpSocket listener = UdpSocket::join(discovery.group(), loopback);
   std::this_thread::sleep_for(kAnnouncementPeriod / 2);
 
@@ -96,10 +147,10 @@ TEST(DiscoveryTest, AnnouncesAPublisherAtOnce) {
 }
 
 // Not sooner than the period: a loop that forgot to move its next tick on would send
-// without pause. Four, not three: the thread's first tick may come just after announce(),
-// and send the same announcement again at once.
+// without pause. Four, not three: the thread's first tick, or the answer to its own
+// announcement heard back as a newcomer, may send the same announcement again at once.
 TEST(DiscoveryTest, AnnouncesAgainEveryPeriod) {
-  Discovery discovery(fresh_group, loopback, [](std::uint64_t) {});
+  Discovery discovery(fresh_group, loopback);
   const UdpSocket listener = UdpSocket::join(discovery.group(), loopback);
   discovery.announce(alive(7));
   if (!receive_announcement(listener)) {
@@ -116,34 +167,135 @@ TEST(DiscoveryTest, AnnouncesAgainEveryPeriod) {
   EXPECT_GE(since(first), kAnnouncementPeriod);
 }
 
+TEST(DiscoveryTest, AWatcherLearnsOfAnotherNodesPublishersAndSubscribers) {
+  WatchedTopic watched;
+  Discovery subscriber_side(fresh_group, loopback);
+  const std::uint64_t watch = subscriber_side.watch(kTopic, watched.callback());
+  Discovery publisher_side(subscriber_side.group(), loopback);
+
+  publisher_side.announce(alive(7, Role::kPublisher));
+  publisher_side.announce(alive(8, Role::kSubscriber));
+
+  watched.wait_until_alive({7, 8});
+  subscriber_side.unwatch(watch);
+}
+
+// The Node's own participants come back to it over multicast loopback, and a subscriber
+// must hear of a publisher in its own process as it would of one elsewhere.
+TEST(DiscoveryTest, AWatcherLearnsOfItsOwnNodesParticipants) {
+  WatchedTopic watched;
+  Discovery discovery(fresh_group, loopback);
+  const std::uint64_t watch = discovery.watch(kTopic, watched.callback());
+
+  discovery.announce(alive(7));
+
+  watched.wait_until_alive({7});
+  discovery.unwatch(watch);
+}
+
+TEST(DiscoveryTest, AWatcherIsToldOnlyOfItsOwnTopic) {
+  WatchedTopic on_1;
+  WatchedTopic on_2;
+  Discovery subscriber_side(fresh_group, loopback);
+  const std::uint64_t watch_1 = subscriber_side.watch(1, on_1.callback());
+  const std::uint64_t watch_2 = subscriber_side.watch(2, on_2.callback());
+  Discovery publisher_side(subscriber_side.group(), loopback);
+
+  publisher_side.announce(alive(7, Role::kPublisher, 1));
+  publisher_side.announce(alive(8, Role::kPublisher, 2));
+
+  on_1.wait_until_alive({7});
+  on_2.wait_until_alive({8});
+  // Both were heard by now, and a renewal or two since: had topic 2 leaked into topic 1's
+  // calls, it would show.
+  std::this_thread::sleep_for(kAnnouncementPeriod * 3 / 2);
+  EXPECT_EQ(on_1.ever(), std::set<std::uint64_t>{7});
+  EXPECT_EQ(on_2.ever(), std::set<std::uint64_t>{8});
+  subscriber_side.unwatch(watch_1);
+  subscriber_side.unwatch(watch_2);
+}
+
+// A subscriber created after its publisher was discovered must not wait for the next
+// announcement to learn of it.
+TEST(DiscoveryTest, WatchTellsAtOnceWhoIsAlreadyKnown) {
+  WatchedTopic first;
+  WatchedTopic late;
+  Discovery subscriber_side(fresh_group, loopback);
+  const std::uint64_t first_watch = subscriber_side.watch(kTopic, first.callback());
+  Discovery publisher_side(subscriber_side.group(), loopback);
+  publisher_side.announce(alive(7));
+  first.wait_until_alive({7});
+
+  const std::uint64_t late_watch = subscriber_side.watch(kTopic, late.callback());
+
+  EXPECT_EQ(late.calls(), 1);
+  EXPECT_EQ(late.alive(), std::set<std::uint64_t>{7});
+  subscriber_side.unwatch(first_watch);
+  subscriber_side.unwatch(late_watch);
+}
+
+TEST(DiscoveryTest, WatchOnATopicNobodyIsOnTellsAtOnceThatNobodyIs) {
+  WatchedTopic watched;
+  Discovery discovery(fresh_group, loopback);
+
+  const std::uint64_t watch = discovery.watch(kTopic, watched.callback());
+
+  EXPECT_EQ(watched.calls(), 1);
+  EXPECT_TRUE(watched.alive().empty());
+  discovery.unwatch(watch);
+}
+
+// The contract part 6 of step 6 builds on: a renewal is a call too, though nothing changed.
+TEST(DiscoveryTest, AWatcherIsCalledOnEveryRenewal) {
+  WatchedTopic watched;
+  Discovery subscriber_side(fresh_group, loopback);
+  const std::uint64_t watch = subscriber_side.watch(kTopic, watched.callback());
+  Discovery publisher_side(subscriber_side.group(), loopback);
+  publisher_side.announce(alive(7));
+  watched.wait_until_alive({7});
+  const int calls_before = watched.calls();
+
+  std::this_thread::sleep_for(kAnnouncementPeriod * 5 / 2);
+
+  EXPECT_GE(watched.calls() - calls_before, 2);
+  EXPECT_EQ(watched.alive(), std::set<std::uint64_t>{7});
+  subscriber_side.unwatch(watch);
+}
+
 // Far sooner than a lease: the goodbye, not the silence after it, tells the other side.
 TEST(DiscoveryTest, AWithdrawnPublisherDepartsAtOnce) {
-  test_support::Collector<std::uint64_t> departed;
-  Discovery subscriber_side(fresh_group, loopback, [&](std::uint64_t id) { departed.add(id); });
-  Discovery publisher_side(subscriber_side.group(), loopback, [](std::uint64_t) {});
+  WatchedTopic watched;
+  Discovery subscriber_side(fresh_group, loopback);
+  const std::uint64_t watch = subscriber_side.watch(kTopic, watched.callback());
+  Discovery publisher_side(subscriber_side.group(), loopback);
   publisher_side.announce(alive(7));
+  watched.wait_until_alive({7});
 
   const Clock::time_point withdrawn = Clock::now();
   publisher_side.withdraw(7);
 
-  EXPECT_EQ(departed.wait_until_count(1), std::vector<std::uint64_t>{7});
+  watched.wait_until_alive({});
   EXPECT_LT(since(withdrawn), kAnnouncementLease / 2);
+  subscriber_side.unwatch(watch);
 }
 
 TEST(DiscoveryTest, WithdrawingOnePublisherLeavesTheOthersAnnounced) {
-  test_support::Collector<std::uint64_t> departed;
-  Discovery subscriber_side(fresh_group, loopback, [&](std::uint64_t id) { departed.add(id); });
-  Discovery publisher_side(subscriber_side.group(), loopback, [](std::uint64_t) {});
+  WatchedTopic watched;
+  Discovery subscriber_side(fresh_group, loopback);
+  const std::uint64_t watch = subscriber_side.watch(kTopic, watched.callback());
+  Discovery publisher_side(subscriber_side.group(), loopback);
   const UdpSocket listener = UdpSocket::join(subscriber_side.group(), loopback);
   for (const std::uint64_t id : {7, 8, 9}) {
     publisher_side.announce(alive(id));
   }
+  watched.wait_until_alive({7, 8, 9});
 
   publisher_side.withdraw(8);
 
-  EXPECT_EQ(departed.wait_until_count(1), std::vector<std::uint64_t>{8});
+  watched.wait_until_alive({7, 9});
   forget_what_was_heard(listener);
   EXPECT_EQ(announced_alive(listener), (std::set<std::uint64_t>{7, 9}));
+  subscriber_side.unwatch(watch);
 }
 
 // Meant for tsan: user threads change the list while the discovery thread sends it, and a
@@ -152,7 +304,7 @@ TEST(DiscoveryTest, WithdrawingOnePublisherLeavesTheOthersAnnounced) {
 TEST(DiscoveryTest, PublishersComeAndGoFromManyThreadsWhileItAnnounces) {
   constexpr std::uint64_t kThreads = 4;
   constexpr std::uint64_t kKeptPerThread = 3;
-  Discovery discovery(fresh_group, loopback, [](std::uint64_t) {});
+  Discovery discovery(fresh_group, loopback);
   const UdpSocket listener = UdpSocket::join(discovery.group(), loopback);
   std::vector<std::uint64_t> announced_per_thread(kThreads);
 
@@ -188,10 +340,11 @@ TEST(DiscoveryTest, PublishersComeAndGoFromManyThreadsWhileItAnnounces) {
 }
 
 // A crashed publisher says no goodbye: one announcement, then silence. Three crash at once,
-// so every lease that runs out in one tick is reported, not only the first.
+// so every lease that runs out in one tick is noticed, not only the first.
 TEST(DiscoveryTest, PublishersThatFallSilentDepartWhenTheirLeasesRunOut) {
-  test_support::Collector<std::uint64_t> departed;
-  Discovery subscriber_side(fresh_group, loopback, [&](std::uint64_t id) { departed.add(id); });
+  WatchedTopic watched;
+  Discovery subscriber_side(fresh_group, loopback);
+  const std::uint64_t watch = subscriber_side.watch(kTopic, watched.callback());
   const UdpSocket crashed = UdpSocket::multicast_sender(loopback);
 
   const Clock::time_point last_heard = Clock::now();
@@ -200,34 +353,103 @@ TEST(DiscoveryTest, PublishersThatFallSilentDepartWhenTheirLeasesRunOut) {
     encode(alive(id), bytes.data());
     ASSERT_TRUE(crashed.send_to(bytes.data(), bytes.size(), subscriber_side.group()));
   }
+  watched.wait_until_alive({7, 8, 9});
 
-  std::vector<std::uint64_t> ids = departed.wait_until_count(3);
+  watched.wait_until_alive({});
   EXPECT_GE(since(last_heard), kAnnouncementLease);
-  std::sort(ids.begin(), ids.end());
-  EXPECT_EQ(ids, (std::vector<std::uint64_t>{7, 8, 9}));
+  subscriber_side.unwatch(watch);
 }
 
-TEST(DiscoveryTest, ClosingSaysGoodbyeForEveryPublisherWithoutWaitingForATick) {
-  test_support::Collector<std::uint64_t> departed;
-  Discovery subscriber_side(fresh_group, loopback, [&](std::uint64_t id) { departed.add(id); });
+TEST(DiscoveryTest, ClosingSaysGoodbyeForEveryParticipantWithoutWaitingForATick) {
+  WatchedTopic watched;
+  Discovery subscriber_side(fresh_group, loopback);
+  const std::uint64_t watch = subscriber_side.watch(kTopic, watched.callback());
   // In an optional, so the test chooses the moment it is destroyed: reset().
-  std::optional<Discovery> publisher_side;
-  publisher_side.emplace(subscriber_side.group(), loopback, [](std::uint64_t) {});
-  publisher_side->announce(alive(7));
-  publisher_side->announce(alive(8));
+  std::optional<Discovery> other_side;
+  other_side.emplace(subscriber_side.group(), loopback);
+  other_side->announce(alive(7, Role::kPublisher));
+  other_side->announce(alive(8, Role::kSubscriber));
+  watched.wait_until_alive({7, 8});
 
   const Clock::time_point closing = Clock::now();
-  publisher_side.reset();
+  other_side.reset();
   const milliseconds closing_took = since(closing);
 
-  std::vector<std::uint64_t> ids = departed.wait_until_count(2);
+  watched.wait_until_alive({});
   const milliseconds departing_took = since(closing);
-  std::sort(ids.begin(), ids.end());
-  EXPECT_EQ(ids, (std::vector<std::uint64_t>{7, 8}));
   // Woken by the stop signal, not by the next tick.
   EXPECT_LT(closing_took, kAnnouncementPeriod / 2);
   // Told by the goodbyes, not by the leases running out.
   EXPECT_LT(departing_took, kAnnouncementLease / 2);
+  subscriber_side.unwatch(watch);
+}
+
+TEST(DiscoveryTest, AnUnwatchedCallbackIsNotCalledAgain) {
+  WatchedTopic unwatched;
+  WatchedTopic still_watched;
+  Discovery subscriber_side(fresh_group, loopback);
+  const std::uint64_t unwatched_id = subscriber_side.watch(kTopic, unwatched.callback());
+  const std::uint64_t still_watched_id = subscriber_side.watch(kTopic, still_watched.callback());
+  Discovery publisher_side(subscriber_side.group(), loopback);
+
+  subscriber_side.unwatch(unwatched_id);
+  publisher_side.announce(alive(7));
+
+  // The other watcher heard of 7, so the unwatched one would have too.
+  still_watched.wait_until_alive({7});
+  EXPECT_EQ(unwatched.calls(), 1);
+  EXPECT_TRUE(unwatched.ever().empty());
+  subscriber_side.unwatch(still_watched_id);
+}
+
+// What lets a Publisher unwatch in its destructor and then free what its callback uses.
+TEST(DiscoveryTest, UnwatchWaitsForACallbackThatIsRunning) {
+  std::atomic<bool> running{false};
+  Discovery subscriber_side(fresh_group, loopback);
+  const std::uint64_t watch =
+      subscriber_side.watch(kTopic, [&](const std::vector<Announcement>& alive) {
+        if (alive.empty()) {
+          return;  // the call inside watch(), on this thread
+        }
+        running = true;
+        std::this_thread::sleep_for(milliseconds{50});
+        running = false;
+      });
+  Discovery publisher_side(subscriber_side.group(), loopback);
+  publisher_side.announce(alive(7));
+  while (!running) {
+    std::this_thread::yield();
+  }
+
+  subscriber_side.unwatch(watch);
+
+  EXPECT_FALSE(running);
+}
+
+// A newcomer hears of this Node's participants at once, not at its next tick. Synced to a
+// tick first, so the next one is most of a period away when the newcomer announces itself.
+TEST(DiscoveryTest, ANewcomerIsAnsweredAtOnce) {
+  Discovery old_side(fresh_group, loopback);
+  const UdpSocket listener = UdpSocket::join(old_side.group(), loopback);
+  old_side.announce(alive(7));
+  if (!receive_announcement(listener) || !receive_announcement(listener)) {
+    FAIL() << "7 was not announced twice";
+  }
+  forget_what_was_heard(listener);
+  Discovery newcomer(old_side.group(), loopback);
+
+  const Clock::time_point arrived = Clock::now();
+  newcomer.announce(alive(8));
+
+  std::optional<Announcement> heard;
+  do {
+    heard = receive_announcement(listener);
+  } while (heard && heard->id != 7);
+  const milliseconds took = since(arrived);
+  if (!heard) {
+    FAIL() << "7 was not announced again";
+  }
+  EXPECT_LT(took, kAnnouncementPeriod / 4);
 }
 
 }  // namespace
