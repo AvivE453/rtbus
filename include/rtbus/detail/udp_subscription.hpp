@@ -30,9 +30,15 @@ class UdpSubscription {
   // messages that are new.
   void receive_available();
 
+  // From now on takes messages only from this publisher; 0, as at the start, takes none.
+  // Checked before anything else, so another publisher's datagrams neither interrupt a
+  // message being put together nor reach the sequence tracker.
+  void accept_only(std::uint64_t publisher_id) noexcept { accepted_publisher_ = publisher_id; }
+
   [[nodiscard]] std::uint64_t lost() const noexcept { return tracker_.lost(); }
   [[nodiscard]] std::uint64_t stale() const noexcept { return tracker_.stale(); }
-  // Datagrams thrown away unread: not rtbus's, or not this topic and message type.
+  // Datagrams thrown away unread: not rtbus's, not this topic and message type, or not from
+  // the accepted publisher.
   [[nodiscard]] std::uint64_t rejected() const noexcept { return rejected_; }
   // Messages put together whole whose checksum did not match. They are not delivered, so
   // the next message delivered counts them as lost too.
@@ -70,6 +76,7 @@ class UdpSubscription {
   UdpSocket socket_;
   std::uint64_t topic_id_;
   MessageType type_;
+  std::uint64_t accepted_publisher_ = 0;
   Callback callback_;
   SequenceTracker tracker_;
   std::uint64_t rejected_ = 0;

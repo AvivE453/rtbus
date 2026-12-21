@@ -56,6 +56,9 @@ struct Announcement {
   std::uint32_t lease_ms = 0;
 };
 
+// A fresh id for a publisher or subscriber, from std::random_device.
+[[nodiscard]] std::uint64_t random_id();
+
 // Writes the announcement into out[0, kAnnouncementWireSize).
 void encode(const Announcement& announcement, std::uint8_t* out);
 

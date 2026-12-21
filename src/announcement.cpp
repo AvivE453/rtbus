@@ -1,5 +1,7 @@
 #include "rtbus/detail/announcement.hpp"
 
+#include <random>
+
 #include "rtbus/detail/big_endian.hpp"
 
 namespace rtbus::detail {
@@ -16,6 +18,11 @@ bool is_known_role(std::uint8_t role) {
 }
 
 }  // namespace
+
+std::uint64_t random_id() {
+  std::random_device device;
+  return (static_cast<std::uint64_t>(device()) << 32) | device();
+}
 
 void encode(const Announcement& announcement, std::uint8_t* out) {
   write_big_endian(out + 0, kAnnouncementMagic, 4);

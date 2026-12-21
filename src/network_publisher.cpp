@@ -14,7 +14,7 @@ NetworkPublisher::NetworkPublisher(const std::string& topic, const MessageType& 
     : discovery_(std::move(discovery)),
       udp_(topic, type, topic_endpoint(topic), interface_address),
       shm_domain_(shm_domain),
-      id_(udp_.announcement(AnnouncementKind::kAlive, shm_domain).id),
+      id_(udp_.id()),
       watch_id_(discovery_->watch(
           udp_.announcement(AnnouncementKind::kAlive, shm_domain).topic_id,
           [this, fingerprint = type.fingerprint](const std::vector<Announcement>& alive) {

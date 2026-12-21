@@ -88,9 +88,9 @@ bool UdpSubscription::add_fragment(const DatagramHeader& header) {
 bool UdpSubscription::is_ours(const DatagramHeader& header, std::size_t size) const {
   // The index is checked before fragment_size() uses it: past the last fragment, the
   // subtraction inside would wrap around.
-  return header.topic_id == topic_id_ && header.type_fingerprint == type_.fingerprint &&
-         header.message_size == type_.size && header.fragment_count == fragment_count_ &&
-         header.fragment_index < fragment_count_ &&
+  return header.publisher_id == accepted_publisher_ && header.topic_id == topic_id_ &&
+         header.type_fingerprint == type_.fingerprint && header.message_size == type_.size &&
+         header.fragment_count == fragment_count_ && header.fragment_index < fragment_count_ &&
          size == kHeaderWireSize + fragment_size(type_.size, header.fragment_index);
 }
 

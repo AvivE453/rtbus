@@ -427,6 +427,30 @@ TEST(NodeTest, ConcurrentTopicsLoseNothingUncounted) {
   }
 }
 
+// Assignment, as vector::erase does it too, replaces a Subscriber whose threads are running.
+// Meant for asan: the old subscriber's callback must outlive the old threads that call it.
+TEST(NodeTest, ASubscriberCanBeReplacedByAssignmentWhileMessagesFlow) {
+  const auto topic = unique_topic("replace");
+  Node node("node");
+  auto publisher = node.advertise<int>(topic);
+  std::atomic<bool> stop{false};
+  std::thread publisher_thread([&] {
+    for (int i = 0; !stop.load(); ++i) {
+      publisher.publish(i);
+    }
+  });
+  std::atomic<int> received{0};
+
+  auto subscriber = node.subscribe<int>(topic, [&](const int&) { ++received; });
+  for (int round = 0; round < 100; ++round) {
+    subscriber = node.subscribe<int>(topic, [&](const int&) { ++received; });
+  }
+
+  stop = true;
+  publisher_thread.join();
+  EXPECT_GT(received.load(), 0);
+}
+
 TEST(NodeTest, ANodeWhoseInterfaceAddressIsNotAnIPv4AddressThrows) {
   NodeOptions options;
   options.interface_address = "eth0";

@@ -22,6 +22,9 @@ class UdpPublisher {
   // Throws std::invalid_argument for a message larger than kMaxMessageSize bytes.
   void publish(const void* message, std::size_t size);
 
+  // Random, so a restarted publisher is not taken for the one before it.
+  [[nodiscard]] std::uint64_t id() const noexcept { return header_.publisher_id; }
+
   // Messages not sent whole because the kernel's send queue was full. Their sequence numbers
   // are used up all the same, so subscribers count them as lost.
   [[nodiscard]] std::uint64_t unsent() const noexcept { return unsent_; }

@@ -39,16 +39,19 @@ class Node {
     return Publisher<T>(topic, discovery_, shm_domain_, interface_address_);
   }
 
-  // The callback runs on the subscriber's own thread. The subscriber connects to the topic's
-  // publisher as soon as one exists, and again whenever it is replaced; messages published
-  // while it is not connected are not delivered to it.
+  // The callback runs on one of the subscriber's own threads, one call at a time. The
+  // subscriber connects to the topic's publisher as soon as one exists, and again whenever it
+  // is replaced; messages published while it is not connected are not delivered to it. A
+  // publisher outside this process's shm domain reaches it over UDP, where queue_capacity
+  // and wait_mode do not apply: each message goes to the callback as it arrives.
   // Throws std::invalid_argument if the topic's current publisher carries another message
   // type, and std::runtime_error if the topic already has its maximum of 8 subscribers.
   template <typename T>
   [[nodiscard]] Subscriber<T> subscribe(const std::string& topic,
                                         std::function<void(const T&)> callback,
                                         const SubscriberOptions& options = {}) {
-    return Subscriber<T>(topic, std::move(callback), options);
+    return Subscriber<T>(topic, std::move(callback), options, discovery_, shm_domain_,
+                         interface_address_);
   }
 
  private:

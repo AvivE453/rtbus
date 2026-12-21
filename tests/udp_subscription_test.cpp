@@ -18,12 +18,14 @@ namespace {
 const std::string loopback = "127.0.0.1";
 const MessageType int_type = message_type<int>();
 
-// A subscription to "pose" on a fresh group on loopback, that appends every message it
-// delivers to `received`.
+// A subscription to "pose" on a fresh group on loopback, that takes messages from
+// publisher 1, the one pose_header() names, and appends each it delivers to `received`.
 UdpSubscription subscribe(std::vector<int>& received) {
-  return UdpSubscription(
+  UdpSubscription subscription(
       "pose", int_type, {"239.255.0.1", 0}, loopback,
       [&received](const void* message) { received.push_back(*static_cast<const int*>(message)); });
+  subscription.accept_only(1);
+  return subscription;
 }
 
 // The header a publisher of "pose" would send for `value` with this sequence number.
@@ -73,11 +75,14 @@ Image make_image(std::uint8_t seed) {
   return image;
 }
 
+// Takes messages from publisher 1, the one send_fragment() names.
 UdpSubscription subscribe_to_images(std::vector<Image>& received) {
-  return UdpSubscription("camera", image_type, {"239.255.0.1", 0}, loopback,
-                         [&received](const void* message) {
-                           received.push_back(*static_cast<const Image*>(message));
-                         });
+  UdpSubscription subscription("camera", image_type, {"239.255.0.1", 0}, loopback,
+                               [&received](const void* message) {
+                                 received.push_back(*static_cast<const Image*>(message));
+                               });
+  subscription.accept_only(1);
+  return subscription;
 }
 
 // Sends one fragment of `image` by hand, as message `sequence` of publisher 1, so a test
@@ -107,6 +112,7 @@ TEST(UdpSubscriptionTest, DeliversEveryMessageAPublisherSendsInOrder) {
   std::vector<int> received;
   UdpSubscription subscription = subscribe(received);
   UdpPublisher publisher("pose", int_type, subscription.local_endpoint(), loopback);
+  subscription.accept_only(publisher.id());
 
   for (const int value : {7, 8, 9}) {
     publisher.publish(&value, sizeof(value));
@@ -164,6 +170,7 @@ TEST(UdpSubscriptionTest, PutsAMessageOfSeveralFragmentsBackTogether) {
   std::vector<Image> received;
   UdpSubscription subscription = subscribe_to_images(received);
   UdpPublisher publisher("camera", image_type, subscription.local_endpoint(), loopback);
+  subscription.accept_only(publisher.id());
   const Image image = make_image(0);
 
   publisher.publish(&image, sizeof(image));
@@ -257,6 +264,68 @@ TEST(UdpSubscriptionTest, ADatagramOfAnotherTopicDoesNotInterruptAMessage) {
   ASSERT_EQ(received.size(), 1u);
   EXPECT_EQ(received[0].pixels, image.pixels);
   EXPECT_EQ(subscription.rejected(), 1u);
+}
+
+TEST(UdpSubscriptionTest, TakesNothingFromAPublisherItWasNotToldToAccept) {
+  std::vector<int> received;
+  UdpSubscription subscription = subscribe(received);
+  DatagramHeader stranger = pose_header(0, 10);
+  stranger.publisher_id = 2;
+
+  send(subscription, stranger, 10);
+  receive_until_quiet(subscription);
+
+  EXPECT_TRUE(received.empty());
+  EXPECT_EQ(subscription.rejected(), 1u);
+  EXPECT_EQ(subscription.lost(), 0u);
+}
+
+// A publisher accepted from scratch starts the tracker over: its first message is not
+// compared with the sequence numbers of the one before.
+TEST(UdpSubscriptionTest, TakesMessagesFromANewlyAcceptedPublisherOnly) {
+  std::vector<int> received;
+  UdpSubscription subscription = subscribe(received);
+  send(subscription, pose_header(5, 15), 15);
+  receive_until_quiet(subscription);
+  DatagramHeader successor = pose_header(0, 20);
+  successor.publisher_id = 2;
+
+  subscription.accept_only(2);
+  send(subscription, successor, 20);
+  send(subscription, pose_header(6, 16), 16);
+  receive_until_quiet(subscription);
+
+  EXPECT_EQ(received, (std::vector<int>{15, 20}));
+  EXPECT_EQ(subscription.rejected(), 1u);
+  EXPECT_EQ(subscription.lost(), 0u);
+  EXPECT_EQ(subscription.stale(), 0u);
+}
+
+// The publisher check comes before assembly: a stranger's fragment that would otherwise
+// start a message of its own must not throw away the accepted one's half-built message.
+TEST(UdpSubscriptionTest, AStrangersFragmentDoesNotInterruptAMessage) {
+  std::vector<Image> received;
+  UdpSubscription subscription = subscribe_to_images(received);
+  const Image image = make_image(3);
+  send_fragment(subscription, 0, image, 0);
+  DatagramHeader stranger;
+  stranger.topic_id = fnv1a("camera", 6);
+  stranger.type_fingerprint = image_type.fingerprint;
+  stranger.publisher_id = 2;
+  stranger.message_size = sizeof(Image);
+  stranger.fragment_count = fragments_for(sizeof(Image));
+  std::array<std::uint8_t, kMaxDatagramSize> datagram{};
+  encode(stranger, datagram.data());
+  const UdpSocket sender = UdpSocket::multicast_sender(loopback);
+  ASSERT_TRUE(sender.send_to(datagram.data(), kHeaderWireSize + kMaxFragmentSize,
+                             subscription.local_endpoint()));
+
+  send_fragment(subscription, 0, image, 1);
+  send_fragment(subscription, 0, image, 2);
+  receive_until_quiet(subscription);
+
+  ASSERT_EQ(received.size(), 1u);
+  EXPECT_EQ(received[0].pixels, image.pixels);
 }
 
 }  // namespace
