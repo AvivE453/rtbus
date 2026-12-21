@@ -40,8 +40,8 @@ For a publisher and subscribers on different hosts. `Node` does not use it yet.
   from a hash of its name: a group in `239.192.0.0/14` and a port from 7410 to 8409. A
   publisher and its subscribers meet there without asking anyone.
 - **Discovery.** A thread on the group `239.255.0.1:7400` announces a node's publishers every
-  100 ms and listens to everyone else's announcements. An announcement is 42 bytes: publisher,
-  topic, message type, shared-memory domain and lease. A publisher not heard from for its
+  100 ms and listens to everyone else's announcements. An announcement is 43 bytes: role
+  (publisher or subscriber), id, topic, message type, shared-memory domain and lease. A publisher not heard from for its
   lease (300 ms, three announcements) is taken for dead, and one that closes cleanly says
   goodbye at once.
 - **Shared-memory domain.** Two processes can share memory only on one kernel and with the same

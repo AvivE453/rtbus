@@ -26,10 +26,10 @@ const std::string loopback = "127.0.0.1";
 // rtbus process on port 7400, are not heard.
 const Endpoint fresh_group{"239.255.0.1", 0};
 
-Announcement alive(std::uint64_t publisher_id) {
+Announcement alive(std::uint64_t id) {
   Announcement announcement;
   announcement.kind = AnnouncementKind::kAlive;
-  announcement.publisher_id = publisher_id;
+  announcement.id = id;
   announcement.topic_id = 1;
   announcement.type_fingerprint = 2;
   announcement.shm_domain = 3;
@@ -69,7 +69,7 @@ std::set<std::uint64_t> announced_alive(const UdpSocket& socket) {
   while (since(start) < kAnnouncementPeriod * 5 / 2) {
     const std::optional<Announcement> announcement = receive_announcement(socket);
     if (announcement && announcement->kind == AnnouncementKind::kAlive) {
-      heard.insert(announcement->publisher_id);
+      heard.insert(announcement->id);
     }
   }
   return heard;
@@ -91,7 +91,7 @@ TEST(DiscoveryTest, AnnouncesAPublisherAtOnce) {
     FAIL() << "nothing was announced";
   }
   EXPECT_EQ(heard->kind, AnnouncementKind::kAlive);
-  EXPECT_EQ(heard->publisher_id, 7u);
+  EXPECT_EQ(heard->id, 7u);
   EXPECT_LT(took, kAnnouncementPeriod / 4);
 }
 

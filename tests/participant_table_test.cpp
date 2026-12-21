@@ -19,17 +19,17 @@ using Clock = ParticipantTable::Clock;
 // tests pick them instead of reading the clock, and never sleep.
 Clock::time_point at(int ms) { return Clock::time_point{} + std::chrono::milliseconds{ms}; }
 
-Announcement alive(std::uint64_t publisher_id) {
+Announcement alive(std::uint64_t id) {
   Announcement announcement;
   announcement.kind = AnnouncementKind::kAlive;
-  announcement.publisher_id = publisher_id;
+  announcement.id = id;
   announcement.shm_domain = 0xAB;
   announcement.lease_ms = 300;
   return announcement;
 }
 
-Announcement goodbye(std::uint64_t publisher_id) {
-  Announcement announcement = alive(publisher_id);
+Announcement goodbye(std::uint64_t id) {
+  Announcement announcement = alive(id);
   announcement.kind = AnnouncementKind::kGoodbye;
   return announcement;
 }
@@ -49,7 +49,7 @@ TEST(ParticipantTableTest, FindsAPublisherThatAnnouncedItself) {
   if (!found) {
     FAIL() << "a publisher that just announced itself must be found";
   }
-  EXPECT_EQ(found->publisher_id, 7u);
+  EXPECT_EQ(found->id, 7u);
   EXPECT_EQ(found->shm_domain, 0xABu);
 }
 

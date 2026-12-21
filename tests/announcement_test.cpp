@@ -17,7 +17,8 @@ using AnnouncementBytes = std::array<std::uint8_t, kAnnouncementWireSize>;
 Announcement distinct_announcement() {
   Announcement announcement;
   announcement.kind = AnnouncementKind::kGoodbye;
-  announcement.publisher_id = 0x1112131415161718;
+  announcement.role = Role::kSubscriber;
+  announcement.id = 0x1112131415161718;
   announcement.topic_id = 0x2122232425262728;
   announcement.type_fingerprint = 0x3132333435363738;
   announcement.shm_domain = 0x4142434445464748;
@@ -34,7 +35,8 @@ TEST(AnnouncementTest, EncodesEveryFieldAtItsOffsetMostSignificantByteFirst) {
       'R',  'T',  'B',  'D',                           // magic
       1,                                               // version
       1,                                               // kind: Goodbye
-      0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,  // publisher_id
+      1,                                               // role: subscriber
+      0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,  // id
       0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28,  // topic_id
       0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38,  // type_fingerprint
       0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48,  // shm_domain
@@ -43,24 +45,28 @@ TEST(AnnouncementTest, EncodesEveryFieldAtItsOffsetMostSignificantByteFirst) {
   EXPECT_EQ(bytes, expected);
 }
 
-TEST(AnnouncementTest, DecodeReturnsEveryFieldThatWasEncodedForBothKinds) {
+TEST(AnnouncementTest, DecodeReturnsEveryFieldThatWasEncodedForEveryKindAndRole) {
   for (const AnnouncementKind kind : {AnnouncementKind::kAlive, AnnouncementKind::kGoodbye}) {
-    Announcement original = distinct_announcement();
-    original.kind = kind;
-    AnnouncementBytes bytes{};
-    encode(original, bytes.data());
+    for (const Role role : {Role::kPublisher, Role::kSubscriber}) {
+      Announcement original = distinct_announcement();
+      original.kind = kind;
+      original.role = role;
+      AnnouncementBytes bytes{};
+      encode(original, bytes.data());
 
-    const std::optional<Announcement> decoded = decode_announcement(bytes.data(), bytes.size());
+      const std::optional<Announcement> decoded = decode_announcement(bytes.data(), bytes.size());
 
-    if (!decoded) {
-      FAIL() << "an announcement that was just encoded must decode";
+      if (!decoded) {
+        FAIL() << "an announcement that was just encoded must decode";
+      }
+      EXPECT_EQ(decoded->kind, original.kind);
+      EXPECT_EQ(decoded->role, original.role);
+      EXPECT_EQ(decoded->id, original.id);
+      EXPECT_EQ(decoded->topic_id, original.topic_id);
+      EXPECT_EQ(decoded->type_fingerprint, original.type_fingerprint);
+      EXPECT_EQ(decoded->shm_domain, original.shm_domain);
+      EXPECT_EQ(decoded->lease_ms, original.lease_ms);
     }
-    EXPECT_EQ(decoded->kind, original.kind);
-    EXPECT_EQ(decoded->publisher_id, original.publisher_id);
-    EXPECT_EQ(decoded->topic_id, original.topic_id);
-    EXPECT_EQ(decoded->type_fingerprint, original.type_fingerprint);
-    EXPECT_EQ(decoded->shm_domain, original.shm_domain);
-    EXPECT_EQ(decoded->lease_ms, original.lease_ms);
   }
 }
 
@@ -89,6 +95,16 @@ TEST(AnnouncementTest, DecodeRejectsAnUnknownKind) {
   AnnouncementBytes bytes{};
   encode(distinct_announcement(), bytes.data());
   bytes[5] = 2;
+
+  const std::optional<Announcement> decoded = decode_announcement(bytes.data(), bytes.size());
+
+  EXPECT_FALSE(decoded);
+}
+
+TEST(AnnouncementTest, DecodeRejectsAnUnknownRole) {
+  AnnouncementBytes bytes{};
+  encode(distinct_announcement(), bytes.data());
+  bytes[6] = 2;
 
   const std::optional<Announcement> decoded = decode_announcement(bytes.data(), bytes.size());
 

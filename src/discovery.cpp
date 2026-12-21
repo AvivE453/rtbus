@@ -55,12 +55,10 @@ void Discovery::announce(const Announcement& announcement) {
   send(announcement);
 }
 
-void Discovery::withdraw(std::uint64_t publisher_id) {
+void Discovery::withdraw(std::uint64_t id) {
   const std::lock_guard<std::mutex> lock(mutex_);
   const auto it = std::find_if(announcements_.begin(), announcements_.end(),
-                               [publisher_id](const Announcement& announced) {
-                                 return announced.publisher_id == publisher_id;
-                               });
+                               [id](const Announcement& announced) { return announced.id == id; });
   if (it == announcements_.end()) {
     return;
   }
@@ -102,8 +100,8 @@ void Discovery::tick(Clock::time_point now) {
       send(announcement);
     }
   }
-  for (const std::uint64_t publisher_id : table_.expire(now)) {
-    on_departed_(publisher_id);
+  for (const std::uint64_t id : table_.expire(now)) {
+    on_departed_(id);
   }
 }
 
@@ -119,7 +117,7 @@ void Discovery::receive_announcements(Clock::time_point now) {
     }
     table_.on_announcement(*announcement, now);
     if (announcement->kind == AnnouncementKind::kGoodbye) {
-      on_departed_(announcement->publisher_id);
+      on_departed_(announcement->id);
     }
   }
 }

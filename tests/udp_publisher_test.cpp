@@ -176,7 +176,8 @@ TEST(UdpPublisherTest, AnnouncesTheIdsItsMessagesCarry) {
   const Announcement announcement = publisher.announcement(AnnouncementKind::kGoodbye, 0xD0);
 
   EXPECT_EQ(announcement.kind, AnnouncementKind::kGoodbye);
-  EXPECT_EQ(announcement.publisher_id, header->publisher_id);
+  EXPECT_EQ(announcement.role, Role::kPublisher);
+  EXPECT_EQ(announcement.id, header->publisher_id);
   EXPECT_EQ(announcement.topic_id, header->topic_id);
   EXPECT_EQ(announcement.type_fingerprint, header->type_fingerprint);
   EXPECT_EQ(announcement.shm_domain, 0xD0u);

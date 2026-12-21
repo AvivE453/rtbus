@@ -27,7 +27,7 @@ class Discovery {
  public:
   // Runs on the discovery thread, for each publisher that said goodbye or whose lease ran
   // out. It must return quickly: while it runs, no announcement goes out.
-  using DepartedCallback = std::function<void(std::uint64_t publisher_id)>;
+  using DepartedCallback = std::function<void(std::uint64_t id)>;
 
   // Starts the thread. `group` is {kDiscoveryAddress, kDiscoveryPort} outside tests, which
   // pass port 0 to get a free port of their own.
@@ -45,8 +45,8 @@ class Discovery {
   // Sends `announcement` now, and again every period until withdraw().
   void announce(const Announcement& announcement);
 
-  // Stops announcing the publisher, and says goodbye for it now.
-  void withdraw(std::uint64_t publisher_id);
+  // Stops announcing the publisher or subscriber, and says goodbye for it now.
+  void withdraw(std::uint64_t id);
 
   // The group, with the port the kernel picked if the constructor was given port 0.
   [[nodiscard]] const Endpoint& group() const noexcept { return group_; }

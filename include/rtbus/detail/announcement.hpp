@@ -12,34 +12,44 @@ namespace rtbus::detail {
 //    0  magic             4   "RTBD"
 //    4  version           1
 //    5  kind              1
-//    6  publisher_id      8
-//   14  topic_id          8
-//   22  type_fingerprint  8
-//   30  shm_domain        8
-//   38  lease_ms          4
-//   42  (end)
+//    6  role              1
+//    7  id                8
+//   15  topic_id          8
+//   23  type_fingerprint  8
+//   31  shm_domain        8
+//   39  lease_ms          4
+//   43  (end)
 inline constexpr std::uint32_t kAnnouncementMagic = 0x52544244;  // "RTBD" in ASCII
 inline constexpr std::uint8_t kAnnouncementVersion = 1;
-inline constexpr std::size_t kAnnouncementWireSize = 42;
+inline constexpr std::size_t kAnnouncementWireSize = 43;
 
-// How often a publisher announces itself, and the lease it asks for: three periods, so a
-// publisher is given up on only after three announcements in a row are lost.
+// How often a publisher or subscriber announces itself, and the lease it asks for: three
+// periods, so it is given up on only after three announcements in a row are lost.
 inline constexpr std::chrono::milliseconds kAnnouncementPeriod{100};
 inline constexpr std::chrono::milliseconds kAnnouncementLease = 3 * kAnnouncementPeriod;
 
 enum class AnnouncementKind : std::uint8_t {
   kAlive = 0,
-  // Sent by a publisher closing cleanly, so its subscribers need not wait for its lease to
-  // run out.
+  // Sent by a publisher or subscriber closing cleanly, so the others need not wait for its
+  // lease to run out.
   kGoodbye = 1,
 };
 
-// What a publisher tells the discovery group again and again while it lives: that it
-// publishes topic_id with type_fingerprint, and which shared memory it can reach (see
-// shm_domain()). A subscriber that hears nothing from it for lease_ms takes it for dead.
+enum class Role : std::uint8_t {
+  kPublisher = 0,
+  // A subscriber announces itself so a publisher knows whether anyone outside its shm domain
+  // listens, and sends over UDP only then.
+  kSubscriber = 1,
+};
+
+// What a publisher or subscriber tells the discovery group again and again while it lives:
+// that it publishes or subscribes to topic_id with type_fingerprint, and which shared memory
+// it can reach (see shm_domain()). Whoever hears nothing from it for lease_ms takes it for
+// dead. Publishers and subscribers draw their ids from one random 64-bit space.
 struct Announcement {
   AnnouncementKind kind = AnnouncementKind::kAlive;
-  std::uint64_t publisher_id = 0;
+  Role role = Role::kPublisher;
+  std::uint64_t id = 0;
   std::uint64_t topic_id = 0;
   std::uint64_t type_fingerprint = 0;
   std::uint64_t shm_domain = 0;
@@ -50,7 +60,7 @@ struct Announcement {
 void encode(const Announcement& announcement, std::uint8_t* out);
 
 // Reads a datagram of `size` bytes as an announcement. Returns nullopt for one that is not
-// an announcement of this version, or whose kind is unknown.
+// an announcement of this version, or whose kind or role is unknown.
 [[nodiscard]] std::optional<Announcement> decode_announcement(const std::uint8_t* data,
                                                               std::size_t size);
 

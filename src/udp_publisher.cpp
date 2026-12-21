@@ -53,7 +53,8 @@ void UdpPublisher::publish(const void* message, std::size_t size) {
 Announcement UdpPublisher::announcement(AnnouncementKind kind, std::uint64_t shm_domain) const {
   Announcement announcement;
   announcement.kind = kind;
-  announcement.publisher_id = header_.publisher_id;
+  announcement.role = Role::kPublisher;
+  announcement.id = header_.publisher_id;
   announcement.topic_id = header_.topic_id;
   announcement.type_fingerprint = header_.type_fingerprint;
   announcement.shm_domain = shm_domain;
