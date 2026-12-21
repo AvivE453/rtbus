@@ -12,11 +12,12 @@ namespace {
 
 using AnnouncementBytes = std::array<std::uint8_t, kAnnouncementWireSize>;
 
-// Every byte is different: the high digit names the field, the low digit the byte's place
-// in it. A field written or read at the wrong offset, or in the wrong byte order, shows.
+// Every multi-byte field is different: the high digit names the field, the low digit the
+// byte's place in it. A field written or read at the wrong offset, or in the wrong byte
+// order, shows. Kind and role differ too, so neither can be written in the other's place.
 Announcement distinct_announcement() {
   Announcement announcement;
-  announcement.kind = AnnouncementKind::kGoodbye;
+  announcement.kind = AnnouncementKind::kAlive;
   announcement.role = Role::kSubscriber;
   announcement.id = 0x1112131415161718;
   announcement.topic_id = 0x2122232425262728;
@@ -34,7 +35,7 @@ TEST(AnnouncementTest, EncodesEveryFieldAtItsOffsetMostSignificantByteFirst) {
   const AnnouncementBytes expected = {
       'R',  'T',  'B',  'D',                           // magic
       1,                                               // version
-      1,                                               // kind: Goodbye
+      0,                                               // kind: Alive
       1,                                               // role: subscriber
       0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,  // id
       0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28,  // topic_id
