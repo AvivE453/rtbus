@@ -1,6 +1,9 @@
 # Latency results (phase 2)
 
-rtbus against a Unix domain stream socket, between two processes on one machine.
+rtbus against a Unix domain stream socket, between two processes on one machine. These are
+the shared-memory transport's numbers, measured in phase 2, before discovery and the UDP
+transport were added: a Node now also runs a discovery thread, and every publish checks whether
+to send over UDP. They have not been measured again since, and the UDP transport not at all.
 
 ## What is measured
 
@@ -64,7 +67,7 @@ python3 bench/plot_latency.py latency.csv latency.png
 | rtbus-sleep | 1 MB | 17.5 | 120.8 | 386.9 | 6291.4 |
 | rtbus-busy-poll | 1 MB | 0.4 | 1.2 | 3.0 | 43.4 |
 
-![Run A: fraction of messages slower than each latency](latency_untuned.png)
+![Run A: fraction of messages at least as slow as each latency](latency_untuned.png)
 
 ## Run B: the same, with idle states kept out
 
@@ -95,7 +98,7 @@ kill %1 %2
 | unix-socket | 1 MB | 167.1 | 377.0 | 542.8 | 766.6 |
 | rtbus-sleep | 1 MB | 3.1 | 11.9 | 21.1 | 336.2 |
 
-![Run B: fraction of messages slower than each latency](latency_awake_cores.png)
+![Run B: fraction of messages at least as slow as each latency](latency_awake_cores.png)
 
 **Busy-polling in run B.** The busy-poll rows are left out of the table because they measure
 something else here. The subscriber had to share its core with a spinner, and its p99 rose to
@@ -135,11 +138,12 @@ consistent fence that prevents lost wake-ups.
    sleeping rtbus subscriber no faster than a socket at 64 B (17.0 µs against 13.9 µs p50).
    Both wait for a CPU core to leave an idle state. Once idle states are out of the picture
    (run B), rtbus is ahead at every size, but at 64 B only by about 1 µs at p50.
-3. **Busy-polling removes the wake-up entirely.** It holds 0.3 to 0.4 µs p50 at every size and
-   every run, and 1.2 to 3.7 µs p99 in run A. The cost is a CPU core spinning at 100% for each
+3. **Busy-polling removes the wake-up entirely.** It holds 0.4 µs p50 at every size and every
+   run, and 1.2 to 3.7 µs p99 in run A. The cost is a CPU core spinning at 100% for each
    such subscriber, and the tail collapses to milliseconds if that core is shared.
-4. **The worst cases are milliseconds everywhere.** The max column and the p99.9 of some cases
-   come from the machine: interrupts, other processes and power management. Bounding them
+4. **The worst cases come from the machine.** In run A the max of every sleeping case is
+   between 1.1 and 6.3 ms, and two p99.9 values pass 1 ms; in run B the max still reaches
+   0.8 ms. Interrupts, other processes and power management cause them. Bounding them
    needs real-time tuning, which is later work (isolated cores, `SCHED_FIFO`, PREEMPT_RT).
    Nothing here claims a real-time guarantee.
 

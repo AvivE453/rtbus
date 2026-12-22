@@ -89,7 +89,8 @@ void NetworkSubscription::on_topic_changed(const std::vector<Announcement>& aliv
         continue;
       }
       // While the publisher it has lives, it keeps it: with two publishers on the topic, it
-      // would otherwise jump between them, and count each jump's gap as lost.
+      // would otherwise jump between them, and the sequence tracker, which starts over at
+      // every new publisher, would count the messages missed at each jump nowhere.
       if (announcement.id == current) {
         chosen = current;
         break;
