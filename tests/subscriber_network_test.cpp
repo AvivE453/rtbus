@@ -292,6 +292,33 @@ TEST_F(SubscriberNetworkTest, MovesToTheNextPublisherElsewhereAfterAGoodbye) {
   EXPECT_EQ(received.count_of(1), from_first) << "the publisher that said goodbye still got in";
 }
 
+// With no publisher elsewhere left, the subscription takes none, rather than keep to the one
+// that said goodbye. Its poses go out only once discovery has heard the goodbye, and are
+// handled before the second publisher is announced, so only that rule can keep them out.
+TEST_F(SubscriberNetworkTest, TakesNothingOnceItsOnlyPublisherElsewhereSaysGoodbye) {
+  const std::string topic = unique_topic("pose");
+  Node node("node", options());
+  Received received;
+  const Subscriber<Pose> subscriber = node.subscribe<Pose>(topic, received.callback());
+  UdpPublisher first = publisher_of(topic);
+  announce(first, elsewhere_);
+  publish_until_one_more_arrives(first, 1, received);
+
+  say_goodbye(first);
+  std::this_thread::sleep_for(kSettle);
+  const std::size_t from_first = received.count_of(1);
+  for (std::uint32_t sequence = 100; sequence < 103; ++sequence) {
+    const Pose pose{1, 0, sequence};
+    first.publish(&pose, sizeof(pose));
+  }
+  std::this_thread::sleep_for(kSettle);
+  UdpPublisher second = publisher_of(topic);
+  announce(second, elsewhere_);
+  publish_until_one_more_arrives(second, 2, received);
+
+  EXPECT_EQ(received.count_of(1), from_first) << "the publisher that said goodbye still got in";
+}
+
 // A publisher of another message type, announced first, must not become the one the
 // subscription keeps to: its datagrams would all be thrown away, and the right publisher's
 // never let in.
