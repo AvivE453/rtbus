@@ -39,6 +39,19 @@ std::optional<DatagramHeader> receive_header(const UdpSocket& socket) {
   return decode(datagram.data(), datagram.size());
 }
 
+// A Publisher sends over UDP after shared memory has delivered the message, so a refusal
+// must not throw out of publish(). Broadcast plays the refusal: without SO_BROADCAST, the
+// kernel refuses every datagram to 255.255.255.255.
+TEST(UdpPublisherTest, CountsAMessageTheKernelRefusesAsUnsent) {
+  UdpPublisher publisher("pose", int_type, {"255.255.255.255", 9}, loopback);
+  const int value = 42;
+
+  EXPECT_NO_THROW(publisher.publish(&value, sizeof(value)));
+  EXPECT_NO_THROW(publisher.publish(&value, sizeof(value)));
+
+  EXPECT_EQ(publisher.unsent(), 2u);
+}
+
 TEST(UdpPublisherTest, SendsTheHeaderAndTheMessageInOneDatagram) {
   const UdpSocket listener = listen();
   UdpPublisher publisher("pose", int_type, listener.local_endpoint(), loopback);

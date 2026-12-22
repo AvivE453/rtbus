@@ -33,7 +33,8 @@ void UdpPublisher::publish(const void* message, std::size_t size) {
     encode(header_, datagram_.data());
     std::memcpy(datagram_.data() + kHeaderWireSize, bytes + offset, length);
     if (!socket_.send_to(datagram_.data(), kHeaderWireSize + length, group_)) {
-      // The fragments still to come could not make the message whole.
+      // The fragments still to come could not make the message whole, and one refusal
+      // usually means the next would be refused too.
       ++unsent_;
       break;
     }

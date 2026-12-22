@@ -253,7 +253,8 @@ TEST(DiscoveryTest, WatchOnATopicNobodyIsOnTellsAtOnceThatNobodyIs) {
   discovery.unwatch(watch);
 }
 
-// The contract part 6 of step 6 builds on: a renewal is a call too, though nothing changed.
+// A renewal is a call too, though nothing changed: a subscriber tells a live publisher from a
+// crashed one by it.
 TEST(DiscoveryTest, AWatcherIsCalledOnEveryRenewal) {
   WatchedTopic watched;
   Discovery subscriber_side(fresh_group, loopback);
@@ -368,7 +369,7 @@ TEST(DiscoveryTest, PublishersThatFallSilentDepartWhenTheirLeasesRunOut) {
   subscriber_side.unwatch(watch);
 }
 
-// What tells a renewal from a lease running out, for part 6. One announcement, then silence,
+// What lets a watcher tell a renewal from a lease running out. One announcement, then silence,
 // makes exactly three calls: watch() itself, the announcement, and the lease running out.
 TEST(DiscoveryTest, AWatcherIsToldWhichAnnouncementBroughtEachCall) {
   WatchedTopic watched;

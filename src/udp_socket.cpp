@@ -88,14 +88,8 @@ UdpSocket UdpSocket::multicast_sender(const std::string& interface_address) {
 
 bool UdpSocket::send_to(const void* data, std::size_t size, const Endpoint& to) const {
   const sockaddr_in address = to_sockaddr(to);
-  if (::sendto(fd_.get(), data, size, 0, reinterpret_cast<const sockaddr*>(&address),
-               sizeof(address)) < 0) {
-    if (errno == EAGAIN || errno == EWOULDBLOCK) {
-      return false;
-    }
-    throw_errno("sendto(" + to.address + ":" + std::to_string(to.port) + ")");
-  }
-  return true;
+  return ::sendto(fd_.get(), data, size, 0, reinterpret_cast<const sockaddr*>(&address),
+                  sizeof(address)) >= 0;
 }
 
 std::optional<std::size_t> UdpSocket::receive(void* buffer, std::size_t capacity) const {

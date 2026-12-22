@@ -63,6 +63,14 @@ TEST(UdpSocketTest, ReceiveReturnsNothingWhenNoDatagramWaits) {
   EXPECT_FALSE(socket.receive(buffer.data(), buffer.size()));
 }
 
+// Broadcast needs SO_BROADCAST, which rtbus never sets, so the kernel refuses it (EACCES):
+// an error other than a full send queue, which used to throw.
+TEST(UdpSocketTest, ADatagramTheKernelRefusesIsReportedAsNotSent) {
+  const auto sender = UdpSocket::bind(any_loopback_port);
+
+  EXPECT_FALSE(sender.send_to("hello", 5, {"255.255.255.255", 9}));
+}
+
 TEST(UdpSocketTest, RejectsAnAddressThatIsNotIpv4) {
   EXPECT_THROW(static_cast<void>(UdpSocket::bind({"localhost", 0})), std::invalid_argument);
 }

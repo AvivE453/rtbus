@@ -22,7 +22,11 @@
 
 ## The UDP transport
 
-For a publisher and subscribers on different hosts. `Node` does not use it yet.
+For a publisher and subscribers that cannot share memory: on different hosts, or in
+containers with a `/dev/shm` each. A `Node` picks the way by itself. A subscriber reads a
+publisher in its own shared-memory domain through shared memory, and takes one elsewhere over
+UDP only while none lives in its own. A publisher sends over UDP only while a subscriber
+elsewhere is alive, so a topic whose subscribers are all local sends nothing on the network.
 
 - **Multicast.** The publisher sends each datagram once, to a multicast group, and the network
   copies it to every member. The publisher does not know its subscribers.
@@ -36,14 +40,15 @@ For a publisher and subscribers on different hosts. `Node` does not use it yet.
 - **Loss is counted, not repaired (BestEffort).** Gaps in the sequence numbers count messages
   that never arrived whole (`lost()`). A message older than the last one delivered is dropped
   (`stale()`), and so is a reassembled message whose CRC-32 does not match (`corrupted()`).
+  `Subscriber` does not offer these counts yet.
 - **Topic addresses come from topic names.** A topic's multicast group and port are worked out
   from a hash of its name: a group in `239.192.0.0/14` and a port from 7410 to 8409. A
   publisher and its subscribers meet there without asking anyone.
-- **Discovery.** A thread on the group `239.255.0.1:7400` announces a node's publishers every
-  100 ms and listens to everyone else's announcements. An announcement is 43 bytes: role
-  (publisher or subscriber), id, topic, message type, shared-memory domain and lease. A publisher not heard from for its
-  lease (300 ms, three announcements) is taken for dead, and one that closes cleanly says
-  goodbye at once.
+- **Discovery.** A thread on the group `239.255.0.1:7400` announces a node's publishers and
+  subscribers every 100 ms and listens to everyone else's announcements. An announcement is 43
+  bytes: role (publisher or subscriber), id, topic, message type, shared-memory domain and
+  lease. A participant not heard from for its lease (300 ms, three announcements) is taken
+  for dead, and one that closes cleanly says goodbye at once.
 - **Shared-memory domain.** Two processes can share memory only on one kernel and with the same
   `/dev/shm` mounted. The domain is a hash of the kernel's boot id and the device number of
   `/dev/shm`, so two containers on one host, each with a `/dev/shm` of its own, are told apart
@@ -70,8 +75,9 @@ For a publisher and subscribers on different hosts. `Node` does not use it yet.
   ```
 - **Message types:** trivially copyable, default-constructible structs, aligned to at most 64
   bytes. Both sides must see the same type name, size and alignment. Subscribing to a publisher
-  of another type throws. A subscriber waiting for its publisher keeps waiting past one of
-  another type, and reports it through `SubscriberOptions::on_error`.
+  of another type in the same shared-memory domain throws. A subscriber waiting for its
+  publisher keeps waiting past one of another type, here or elsewhere, and reports it through
+  `SubscriberOptions::on_error`.
 - **UDP between different machines:** a message travels as its raw bytes, so both hosts must
   agree on byte order and on the type's size and layout.
 - **UDP message size:** at most 65,535 fragments, about 93 MB. A message arrives only if every
@@ -91,8 +97,10 @@ For a publisher and subscribers on different hosts. `Node` does not use it yet.
 - **No security:** messages are neither authenticated nor encrypted. Anyone on the network can
   read them or send forged ones. rtbus is meant for a closed network, such as the one inside a
   robot.
-- **Threads:** each subscriber has a thread of its own. Idle, it sleeps in the kernel and uses
-  no CPU. A process with hundreds of busy subscribers has not been measured.
+- **Threads:** a `Node` has one discovery thread, and each subscriber has two, one for shared
+  memory and one for UDP. A publisher has none: it sends on the caller's thread. Idle, a
+  thread sleeps in the kernel and uses no CPU. A process with hundreds of busy subscribers has
+  not been measured.
 
 ## Build presets
 
