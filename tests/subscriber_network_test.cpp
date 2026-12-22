@@ -503,6 +503,46 @@ TEST_F(SubscriberNetworkTest, OnErrorNeverRunsWhileTheCallbackDoes) {
   EXPECT_FALSE(overlapped);
 }
 
+// The message callback is held on the shared-memory thread while a problem is found. The
+// report must wait for it on the subscription's own thread, not on the discovery thread:
+// the Node would stop announcing, and leases elsewhere would run out. Ten announcements span
+// more periods than were sent before the problem. The callback is let go before checking, so
+// a failure does not hang the Subscriber's destructor.
+TEST_F(SubscriberNetworkTest, DiscoveryGoesOnAnnouncingWhileAReportWaitsForTheCallback) {
+  const std::string topic = unique_topic("pose");
+  Node node("node", options());
+  std::atomic<bool> held{false};
+  std::atomic<bool> released{false};
+  SubscriberOptions subscriber_options;
+  subscriber_options.on_error = [](const std::exception&) {};
+  Publisher<Pose> here = node.advertise<Pose>(topic);
+  const Subscriber<Pose> subscriber = node.subscribe<Pose>(
+      topic,
+      [&](const Pose&) {
+        held = true;
+        while (!released) {
+          std::this_thread::sleep_for(milliseconds{1});
+        }
+      },
+      subscriber_options);
+  here.publish(Pose{1, 0, 0});
+  while (!held) {
+    std::this_thread::sleep_for(milliseconds{1});
+  }
+
+  const UdpPublisher of_ints(topic, detail::message_type<int>(), detail::topic_endpoint(topic),
+                             loopback);
+  announce(of_ints, elsewhere_);
+  std::this_thread::sleep_for(kSettle);
+  bool kept_announcing = true;
+  for (int announcement = 0; announcement < 10 && kept_announcing; ++announcement) {
+    kept_announcing = next_subscriber_announcement(topic).has_value();
+  }
+  released = true;
+
+  EXPECT_TRUE(kept_announcing) << "the Node stopped announcing while the callback was held";
+}
+
 // The Subscriber shares the Node's discovery, so it still receives and says goodbye with the
 // Node gone. Meant for asan as much as for the assertions.
 TEST_F(SubscriberNetworkTest, ASubscriberOutlivesItsNode) {

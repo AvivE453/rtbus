@@ -144,6 +144,17 @@ TEST(PublisherConflictsTest, TwoPublishersAlreadyAliveCountOnceBothRenew) {
   EXPECT_TRUE(watch.hear(publisher(2)).two_publishers);
 }
 
+// Shared memory refuses a second publisher only within its own domain, so a publisher here
+// and one elsewhere is the pair nothing else reports.
+TEST(PublisherConflictsTest, APublisherHereAndOneElsewhereAreTwoPublishers) {
+  Watch watch;
+  watch.hear(publisher(1, kHere));
+  watch.hear(publisher(2));
+  watch.hear(publisher(1, kHere));
+
+  EXPECT_TRUE(watch.hear(publisher(2)).two_publishers);
+}
+
 TEST(PublisherConflictsTest, TwoPublishersAreToldOfAgainOnlyAfterOneLeft) {
   Watch watch;
   watch.hear(publisher(1));
