@@ -21,6 +21,7 @@ add_library(rtbus
   src/network_publisher.cpp
   src/network_subscription.cpp
   src/participant_table.cpp
+  src/publisher_conflicts.cpp
   src/segment.cpp
   src/segment_connection.cpp
   src/sequence_tracker.cpp

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -19,8 +20,8 @@ class Node;
 
 // Receives messages of type T on one topic: through shared memory from a publisher that can
 // reach it, and over UDP from one that cannot. Each way has a thread of its own, and the
-// callback runs on whichever received the message, but never on both at once. The message
-// the callback sees is valid only during the call. Created by Node::subscribe(). Destroying
+// callback, like SubscriberOptions::on_error, runs on either, but never on both at once. The
+// message the callback sees is valid only during the call. Created by Node::subscribe(). Destroying
 // the Subscriber unsubscribes it and stops its threads. Move-only.
 template <typename T>
 class Subscriber {
@@ -42,18 +43,35 @@ class Subscriber {
           const SubscriberOptions& options, std::shared_ptr<detail::Discovery> discovery,
           std::uint64_t shm_domain, const std::string& interface_address)
         : callback(std::move(user_callback)),
-          shm(topic, detail::message_type<T>(), options,
+          on_error(options.on_error),
+          shm(topic, detail::message_type<T>(), reporting_through_lock(options),
               [this](const void* payload) { deliver(payload); }),
-          network(topic, detail::message_type<T>(), std::move(discovery), shm_domain,
-                  interface_address, [this](const void* payload) { deliver(payload); }) {}
+          network(
+              topic, detail::message_type<T>(), std::move(discovery), shm_domain, interface_address,
+              [this](const void* payload) { deliver(payload); },
+              reporting_through_lock(options).on_error) {}
 
-    // Behind a lock, so the two threads take turns.
+    // Behind a lock, so the two threads take turns, with each other and with report().
     void deliver(const void* payload) {
       const std::lock_guard<std::mutex> lock(callback_mutex);
       callback(*static_cast<const T*>(payload));
     }
 
+    void report(const std::exception& error) {
+      const std::lock_guard<std::mutex> lock(callback_mutex);
+      on_error(error);
+    }
+
+    // `options` with on_error, if it has one, called through report().
+    SubscriberOptions reporting_through_lock(SubscriberOptions options) {
+      if (options.on_error) {
+        options.on_error = [this](const std::exception& error) { report(error); };
+      }
+      return options;
+    }
+
     std::function<void(const T&)> callback;
+    std::function<void(const std::exception&)> on_error;
     std::mutex callback_mutex;
     detail::ShmSubscription shm;
     detail::NetworkSubscription network;

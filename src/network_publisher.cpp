@@ -17,7 +17,8 @@ NetworkPublisher::NetworkPublisher(const std::string& topic, const MessageType& 
       id_(udp_.id()),
       watch_id_(discovery_->watch(
           udp_.announcement(AnnouncementKind::kAlive, shm_domain).topic_id,
-          [this, fingerprint = type.fingerprint](const std::vector<Announcement>& alive) {
+          [this, fingerprint = type.fingerprint](const std::vector<Announcement>& alive,
+                                                 const Announcement* /*heard*/) {
             // A subscriber of another message type would throw every datagram away.
             const bool any =
                 std::any_of(alive.begin(), alive.end(), [&](const Announcement& announcement) {

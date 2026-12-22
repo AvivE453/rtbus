@@ -24,6 +24,7 @@ add_executable(rtbus_tests
   node_network_test.cpp
   node_test.cpp
   participant_table_test.cpp
+  publisher_conflicts_test.cpp
   segment_test.cpp
   sequence_tracker_test.cpp
   shared_memory_region_test.cpp

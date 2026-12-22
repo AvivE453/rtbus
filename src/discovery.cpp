@@ -70,7 +70,7 @@ std::uint64_t Discovery::watch(std::uint64_t topic_id, TopicCallback callback) {
   const std::lock_guard<std::mutex> lock(table_mutex_);
   const std::uint64_t id = next_watch_id_++;
   watchers_.push_back(Watcher{id, topic_id, std::move(callback)});
-  watchers_.back().callback(table_.alive_on(topic_id));
+  watchers_.back().callback(table_.alive_on(topic_id), nullptr);
   return id;
 }
 
@@ -111,7 +111,7 @@ void Discovery::tick(Clock::time_point now) {
   send_all();
   const std::lock_guard<std::mutex> lock(table_mutex_);
   for (const Announcement& expired : table_.expire(now)) {
-    notify(expired.topic_id);
+    notify(expired.topic_id, nullptr);
   }
 }
 
@@ -132,7 +132,7 @@ void Discovery::receive_announcements(Clock::time_point now) {
         heard_a_newcomer = true;
       }
       table_.on_announcement(*announcement, now);
-      notify(announcement->topic_id);
+      notify(announcement->topic_id, &*announcement);
     }
   }
   // Otherwise the newcomer would learn of this Node's participants only at the next tick,
@@ -144,11 +144,11 @@ void Discovery::receive_announcements(Clock::time_point now) {
   }
 }
 
-void Discovery::notify(std::uint64_t topic_id) {
+void Discovery::notify(std::uint64_t topic_id, const Announcement* heard) {
   const std::vector<Announcement> alive = table_.alive_on(topic_id);
   for (const Watcher& watcher : watchers_) {
     if (watcher.topic_id == topic_id) {
-      watcher.callback(alive);
+      watcher.callback(alive, heard);
     }
   }
 }

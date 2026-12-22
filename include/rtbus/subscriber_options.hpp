@@ -19,10 +19,14 @@ struct SubscriberOptions {
   // replaces the oldest one, which is counted in Subscriber::dropped().
   std::uint32_t queue_capacity = 16;
   WaitMode wait_mode = WaitMode::kSleep;
-  // Called when connecting in the background fails with an error, such as a publisher of
-  // another message type. The subscriber keeps retrying. Runs on the subscriber's thread,
-  // like the message callback, and like it must not throw. Empty by default: errors are not
-  // reported.
+  // Called when something is wrong with the topic's publishers: one of another message type,
+  // here or elsewhere, or two of them alive at once, which only publishers in different shm
+  // domains can manage, since shared memory refuses a second. Each problem is reported when
+  // it appears, and again only after it has gone away; the subscriber keeps going meanwhile,
+  // with the one publisher it has, if any. Runs on one of the subscriber's threads, never at
+  // once with the message callback, and like it must not throw. A publisher that crashed and
+  // was replaced is no second publisher: its lease runs out without its renewing it. Empty
+  // by default: errors are not reported.
   std::function<void(const std::exception&)> on_error = nullptr;
 };
 

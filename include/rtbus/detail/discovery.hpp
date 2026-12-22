@@ -25,8 +25,10 @@ inline constexpr const char* kDiscoveryAddress = "239.255.0.1";
 class Discovery {
  public:
   // Given every publisher and subscriber alive on the watched topic, this Node's own included,
-  // in no order.
-  using TopicCallback = std::function<void(const std::vector<Announcement>& alive)>;
+  // in no order, and the announcement that brought the call: nullptr when the call comes
+  // from watch() itself or from a lease running out.
+  using TopicCallback =
+      std::function<void(const std::vector<Announcement>& alive, const Announcement* heard)>;
 
   // Starts the thread. `group` is kDiscoveryAddress on the Node's discovery port; tests
   // pass port 0 to get a free port of their own.
@@ -75,7 +77,7 @@ class Discovery {
   // at once.
   void receive_announcements(Clock::time_point now);
   // Calls the topic's watchers. table_mutex_ must be held.
-  void notify(std::uint64_t topic_id);
+  void notify(std::uint64_t topic_id, const Announcement* heard);
   void send_all();
   void send(const Announcement& announcement) const;
 

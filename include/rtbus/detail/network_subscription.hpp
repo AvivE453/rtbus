@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <string>
@@ -10,6 +11,7 @@
 
 #include "rtbus/detail/discovery.hpp"
 #include "rtbus/detail/message_type.hpp"
+#include "rtbus/detail/publisher_conflicts.hpp"
 #include "rtbus/detail/udp_subscription.hpp"
 #include "rtbus/file_descriptor.hpp"
 
@@ -20,14 +22,18 @@ namespace rtbus::detail {
 // the topic's datagrams. It takes messages only from a publisher alive outside this
 // process's shm domain: a publisher inside it is read through shared memory, and taking its
 // datagrams too, sent for some subscriber elsewhere, would deliver each message twice.
+// It reports what is wrong with the topic's publishers that shared memory cannot see: a
+// publisher elsewhere of another message type, and two live publishers.
 class NetworkSubscription {
  public:
   using Callback = UdpSubscription::Callback;
+  using ErrorCallback = std::function<void(const std::exception&)>;
 
-  // Starts the thread. The callback runs on it.
+  // Starts the thread. Both callbacks run on it; on_error may be empty.
   NetworkSubscription(const std::string& topic, const MessageType& type,
                       std::shared_ptr<Discovery> discovery, std::uint64_t shm_domain,
-                      const std::string& interface_address, Callback callback);
+                      const std::string& interface_address, Callback callback,
+                      ErrorCallback on_error);
 
   // Stops watching, says goodbye, then stops the thread (after the callback in progress, if
   // any).
@@ -40,8 +46,11 @@ class NetworkSubscription {
 
  private:
   // Picks the publisher to take messages from out of everyone alive on the topic.
-  void on_topic_changed(const std::vector<Announcement>& alive);
+  void on_topic_changed(const std::vector<Announcement>& alive, const Announcement* heard);
   [[nodiscard]] bool is_publisher_elsewhere(const Announcement& announcement) const;
+  // Hands the problems found to the thread, which reports them.
+  void post(PublisherConflicts::Found found);
+  void report_posted();
   void run();
 
   std::shared_ptr<Discovery> discovery_;
@@ -53,9 +62,17 @@ class NetworkSubscription {
   // The publisher to take messages from, 0 for none: written by the discovery thread, and
   // handed to udp_ by this subscription's thread whenever datagrams arrive.
   std::atomic<std::uint64_t> accepted_publisher_{0};
+  const ErrorCallback on_error_;
+  // Touched only by the watch callback, whose calls never overlap.
+  PublisherConflicts conflicts_;
+  // Problems posted and not yet reported, as kAnotherType and kTwoPublishers bits, and an
+  // eventfd that is readable while there are some.
+  std::atomic<unsigned> posted_{0};
+  FileDescriptor posted_signal_;
   // Readable once the destructor asks the thread to stop (an eventfd).
   FileDescriptor stop_;
-  // After accepted_publisher_: watch() calls back at once, and the callback writes it.
+  // After accepted_publisher_ and everything else the watch callback uses: watch() calls back
+  // at once.
   std::uint64_t watch_id_;
   // Last, so the thread starts only once everything it uses exists.
   std::thread thread_;

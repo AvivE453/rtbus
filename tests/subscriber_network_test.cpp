@@ -5,7 +5,9 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <exception>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -82,6 +84,36 @@ class Received {
  private:
   std::mutex mutex_;
   std::vector<Pose> poses_;
+};
+
+// The messages of the errors a subscriber reported, in order. It waits without a timeout,
+// like test_support::Collector: a hang fails through the ctest TIMEOUT.
+class Errors {
+ public:
+  [[nodiscard]] SubscriberOptions options() {
+    SubscriberOptions options;
+    options.on_error = [this](const std::exception& error) {
+      const std::lock_guard<std::mutex> lock(mutex_);
+      messages_.emplace_back(error.what());
+      arrived_.notify_all();
+    };
+    return options;
+  }
+
+  void wait_for_one() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    arrived_.wait(lock, [this] { return !messages_.empty(); });
+  }
+
+  std::vector<std::string> messages() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return messages_;
+  }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable arrived_;
+  std::vector<std::string> messages_;
 };
 
 // Publishes poses carrying `x` from `publisher` again and again, until `received` holds one
@@ -279,7 +311,7 @@ TEST_F(SubscriberNetworkTest, PassesOverAPublisherElsewhereOfAnotherType) {
   EXPECT_EQ(received.count_of(1), 1u);
 }
 
-// Two publishers on one topic is a mistake the user is told about (part 6). Meanwhile the
+// Two publishers on one topic is a mistake the user is told about. Meanwhile the
 // subscription keeps to the one it has, rather than take both, which would interleave two
 // streams, or jump between them.
 TEST_F(SubscriberNetworkTest, KeepsToItsPublisherWhenASecondOneAppears) {
@@ -339,6 +371,107 @@ TEST_F(SubscriberNetworkTest, TheCallbackNeverRunsOnBothThreadsAtOnce) {
   }
   stop = true;
   udp_thread.join();
+
+  EXPECT_FALSE(overlapped);
+}
+
+TEST_F(SubscriberNetworkTest, ReportsAPublisherElsewhereOfAnotherType) {
+  const std::string topic = unique_topic("pose");
+  Node node("node", options());
+  Errors errors;
+  const Subscriber<Pose> subscriber =
+      node.subscribe<Pose>(topic, [](const Pose&) {}, errors.options());
+  const UdpPublisher of_ints(topic, detail::message_type<int>(), detail::topic_endpoint(topic),
+                             loopback);
+
+  announce(of_ints, elsewhere_);
+
+  errors.wait_for_one();
+  EXPECT_EQ(errors.messages(),
+            std::vector<std::string>{"a publisher elsewhere carries a different message type"});
+}
+
+// Both renew after both are known, as two live publishers do every period, and go on
+// renewing: told of once, not at every renewal.
+TEST_F(SubscriberNetworkTest, ReportsTwoLivePublishersOnce) {
+  const std::string topic = unique_topic("pose");
+  Node node("node", options());
+  Errors errors;
+  const Subscriber<Pose> subscriber =
+      node.subscribe<Pose>(topic, [](const Pose&) {}, errors.options());
+  const UdpPublisher first = publisher_of(topic);
+  const UdpPublisher second = publisher_of(topic);
+  announce(first, elsewhere_);
+  announce(second, elsewhere_ + 1);
+
+  for (int period = 0; period < 3; ++period) {
+    std::this_thread::sleep_for(kSettle);
+    announce(first, elsewhere_);
+    announce(second, elsewhere_ + 1);
+  }
+  errors.wait_for_one();
+  std::this_thread::sleep_for(kSettle);
+
+  EXPECT_EQ(errors.messages(),
+            std::vector<std::string>{"the topic has more than one live publisher"});
+}
+
+// The first falls silent, as a crashed publisher does, and its successor renews beside it.
+// The test's leases outlast the test, so the first stays alive throughout, as a crashed one
+// does until its lease runs out.
+TEST_F(SubscriberNetworkTest, DoesNotReportAPublisherThatFellSilentBesideItsSuccessor) {
+  const std::string topic = unique_topic("pose");
+  Node node("node", options());
+  Errors errors;
+  const Subscriber<Pose> subscriber =
+      node.subscribe<Pose>(topic, [](const Pose&) {}, errors.options());
+  const UdpPublisher crashed = publisher_of(topic);
+  const UdpPublisher successor = publisher_of(topic);
+  announce(crashed, elsewhere_);
+  std::this_thread::sleep_for(kSettle);
+
+  for (int period = 0; period < 5; ++period) {
+    announce(successor, elsewhere_);
+    std::this_thread::sleep_for(kSettle);
+  }
+
+  EXPECT_TRUE(errors.messages().empty());
+}
+
+// The message callback is held up on the shared-memory thread while the network thread
+// finds a problem: on_error must wait for it to return.
+TEST_F(SubscriberNetworkTest, OnErrorNeverRunsWhileTheCallbackDoes) {
+  const std::string topic = unique_topic("pose");
+  Node node("node", options());
+  std::atomic<bool> callback_running{false};
+  std::atomic<bool> overlapped{false};
+  std::atomic<bool> reported{false};
+  SubscriberOptions subscriber_options;
+  subscriber_options.on_error = [&](const std::exception&) {
+    overlapped = callback_running.load();
+    reported = true;
+  };
+  Publisher<Pose> here = node.advertise<Pose>(topic);
+  // After the publisher, so it is connected, and gets the very next message.
+  const Subscriber<Pose> subscriber = node.subscribe<Pose>(
+      topic,
+      [&](const Pose&) {
+        callback_running = true;
+        std::this_thread::sleep_for(milliseconds{200});
+        callback_running = false;
+      },
+      subscriber_options);
+  here.publish(Pose{1, 0, 0});
+  while (!callback_running) {
+    std::this_thread::sleep_for(milliseconds{1});
+  }
+
+  const UdpPublisher of_ints(topic, detail::message_type<int>(), detail::topic_endpoint(topic),
+                             loopback);
+  announce(of_ints, elsewhere_);
+  while (!reported) {
+    std::this_thread::sleep_for(milliseconds{1});
+  }
 
   EXPECT_FALSE(overlapped);
 }

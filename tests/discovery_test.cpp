@@ -45,12 +45,13 @@ Announcement alive(std::uint64_t id, Role role = Role::kPublisher, std::uint64_t
 class WatchedTopic {
  public:
   Discovery::TopicCallback callback() {
-    return [this](const std::vector<Announcement>& alive) {
+    return [this](const std::vector<Announcement>& alive, const Announcement* heard) {
       std::set<std::uint64_t> ids;
       for (const Announcement& announcement : alive) {
         ids.insert(announcement.id);
       }
       const std::lock_guard<std::mutex> lock(mutex_);
+      heard_.push_back(heard != nullptr ? std::optional<std::uint64_t>(heard->id) : std::nullopt);
       ever_.insert(ids.begin(), ids.end());
       latest_ = std::move(ids);
       ++calls_;
@@ -80,9 +81,16 @@ class WatchedTopic {
     return calls_;
   }
 
+  // For every call so far, the id of the announcement that brought it, or nullopt.
+  std::vector<std::optional<std::uint64_t>> heard() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return heard_;
+  }
+
  private:
   std::mutex mutex_;
   std::condition_variable changed_;
+  std::vector<std::optional<std::uint64_t>> heard_;
   std::set<std::uint64_t> latest_;
   std::set<std::uint64_t> ever_;
   int calls_ = 0;
@@ -360,6 +368,25 @@ TEST(DiscoveryTest, PublishersThatFallSilentDepartWhenTheirLeasesRunOut) {
   subscriber_side.unwatch(watch);
 }
 
+// What tells a renewal from a lease running out, for part 6. One announcement, then silence,
+// makes exactly three calls: watch() itself, the announcement, and the lease running out.
+TEST(DiscoveryTest, AWatcherIsToldWhichAnnouncementBroughtEachCall) {
+  WatchedTopic watched;
+  Discovery subscriber_side(fresh_group, loopback);
+  const std::uint64_t watch = subscriber_side.watch(kTopic, watched.callback());
+  const UdpSocket crashed = UdpSocket::multicast_sender(loopback);
+  std::array<std::uint8_t, kAnnouncementWireSize> bytes{};
+  encode(alive(7), bytes.data());
+  ASSERT_TRUE(crashed.send_to(bytes.data(), bytes.size(), subscriber_side.group()));
+  watched.wait_until_alive({7});
+
+  watched.wait_until_alive({});
+
+  EXPECT_EQ(watched.heard(),
+            (std::vector<std::optional<std::uint64_t>>{std::nullopt, 7, std::nullopt}));
+  subscriber_side.unwatch(watch);
+}
+
 TEST(DiscoveryTest, ClosingSaysGoodbyeForEveryParticipantWithoutWaitingForATick) {
   WatchedTopic watched;
   Discovery subscriber_side(fresh_group, loopback);
@@ -406,8 +433,8 @@ TEST(DiscoveryTest, AnUnwatchedCallbackIsNotCalledAgain) {
 TEST(DiscoveryTest, UnwatchWaitsForACallbackThatIsRunning) {
   std::atomic<bool> running{false};
   Discovery subscriber_side(fresh_group, loopback);
-  const std::uint64_t watch =
-      subscriber_side.watch(kTopic, [&](const std::vector<Announcement>& alive) {
+  const std::uint64_t watch = subscriber_side.watch(
+      kTopic, [&](const std::vector<Announcement>& alive, const Announcement* /*heard*/) {
         if (alive.empty()) {
           return;  // the call inside watch(), on this thread
         }
