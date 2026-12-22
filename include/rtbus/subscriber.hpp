@@ -62,7 +62,6 @@ class Subscriber {
       on_error(error);
     }
 
-    // `options` with on_error, if it has one, called through report().
     SubscriberOptions reporting_through_lock(SubscriberOptions options) {
       if (options.on_error) {
         options.on_error = [this](const std::exception& error) { report(error); };

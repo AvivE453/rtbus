@@ -71,12 +71,9 @@ class Discovery {
   };
 
   void run();
-  // Sends every announcement, and gives up on the participants whose lease has run out.
   void tick(Clock::time_point now);
-  // Feeds every announcement waiting in the listener to the table, and answers a newcomer
-  // at once.
   void receive_announcements(Clock::time_point now);
-  // Calls the topic's watchers. table_mutex_ must be held.
+  // table_mutex_ must be held.
   void notify(std::uint64_t topic_id, const Announcement* heard);
   void send_all();
   void send(const Announcement& announcement) const;

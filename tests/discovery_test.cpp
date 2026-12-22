@@ -40,8 +40,7 @@ Announcement alive(std::uint64_t id, Role role = Role::kPublisher, std::uint64_t
 }
 
 // What a watcher has been told about its topic, kept so a test can wait for it. It waits
-// without a timeout, like test_support::Collector: GCC 10's tsan reports a false "double
-// lock" in condition_variable::wait_for, and a hang still fails through the ctest TIMEOUT.
+// without a timeout, for the reason test_support::Collector gives.
 class WatchedTopic {
  public:
   Discovery::TopicCallback callback() {

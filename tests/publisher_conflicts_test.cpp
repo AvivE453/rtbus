@@ -121,8 +121,9 @@ TEST(PublisherConflictsTest, ACrashedPublisherBesideItsSuccessorIsNoConflict) {
   EXPECT_FALSE(watch.forget(1).two_publishers);
 }
 
-// A first Alive counts as being heard only once the other is known: the first publisher's
-// Alive was heard before the second appeared, and says nothing about whether it lives on.
+// An Alive counts only if heard after both publishers were known, and a publisher's own first
+// Alive never does: the first publisher's Alives were all heard before the second appeared,
+// and say nothing about whether it lives on.
 TEST(PublisherConflictsTest, APublisherHeardOnlyBeforeTheOtherAppearedDoesNotCount) {
   Watch watch;
   watch.hear(publisher(1));

@@ -47,8 +47,9 @@ elsewhere is alive, so a topic whose subscribers are all local sends nothing on 
 - **Discovery.** A thread on the group `239.255.0.1:7400` announces a node's publishers and
   subscribers every 100 ms and listens to everyone else's announcements. An announcement is 43
   bytes: role (publisher or subscriber), id, topic, message type, shared-memory domain and
-  lease. A participant not heard from for its lease (300 ms, three announcements) is taken
-  for dead, and one that closes cleanly says goodbye at once.
+  lease. A participant not heard from for its lease (300 ms, three announcement periods) is
+  taken for dead at the next tick, so within 400 ms, and one that closes cleanly says goodbye
+  at once.
 - **Shared-memory domain.** Two processes can share memory only on one kernel and with the same
   `/dev/shm` mounted. The domain is a hash of the kernel's boot id and the device number of
   `/dev/shm`, so two containers on one host, each with a `/dev/shm` of its own, are told apart
@@ -56,7 +57,10 @@ elsewhere is alive, so a topic whose subscribers are all local sends nothing on 
 
 ## Limits
 
-- **Topics:** one publisher and at most 8 subscribers per topic.
+- **Topics:** one publisher per topic, and at most 8 subscribers per topic in each
+  shared-memory domain; subscribers elsewhere, over UDP, are not limited. A subscriber over the
+  limit is refused: `subscribe()` throws, or, if it was waiting for its publisher, it reports
+  the full topic through `SubscriberOptions::on_error` and keeps trying.
 - **Loans:** at most 2 outstanding loans per publisher. `loan()` does not zero the message: a
   field without a default member initializer holds whatever an earlier message left in that
   chunk until it is written. Write every field, or give the fields defaults in the struct.

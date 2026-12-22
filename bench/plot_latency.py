@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Plots the latency distributions written by rtbus_latency.
 
-For each message size, one curve per transport: the fraction of messages slower than each
-latency (a complementary CDF). Both axes are logarithmic, so the tail from p99 to p99.9 is as
+For each message size, one curve per transport: the fraction of messages at least as slow as
+each latency (a complementary CDF). Both axes are logarithmic, so the tail from p99 to p99.9 is as
 readable as the median.
 
 Usage: plot_latency.py latency.csv latency.png

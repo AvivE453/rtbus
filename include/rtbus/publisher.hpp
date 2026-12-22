@@ -22,8 +22,10 @@ class Node;
 // Sends messages of type T on one topic: through shared memory to the subscribers that can
 // reach it, and over UDP as well while a subscriber that cannot is alive. Created by
 // Node::advertise().
-// A topic has one publisher at a time. Publishing never waits for subscribers: a subscriber
-// that falls behind loses its oldest queued messages instead.
+// A topic has one publisher at a time: within an shm domain a second is refused, and over
+// UDP, where nothing can refuse it, a second elsewhere is reported to subscribers through
+// SubscriberOptions::on_error. Publishing never waits for subscribers: a subscriber that
+// falls behind loses its oldest queued messages instead.
 // Use a Publisher from one thread at a time. Move-only.
 template <typename T>
 class Publisher {
@@ -65,7 +67,9 @@ class Publisher {
     publish(std::move(message_loan));
   }
 
-  // Subscribers connected right now.
+  // Subscribers in this shm domain, connected through shared memory right now; subscribers
+  // elsewhere, reached over UDP, are not counted. A subscriber killed without closing may
+  // still count: it is noticed only when a later subscriber, joining, comes across its slot.
   [[nodiscard]] std::size_t subscriber_count() const { return core_->subscriber_count(); }
 
  private:

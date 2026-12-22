@@ -77,7 +77,6 @@ void fill(Message& message) {
   }
 }
 
-// Checks the messages one subscriber receives.
 class MessageChecker {
  public:
   // Empty if `message` is intact and in order, otherwise what is wrong with it.

@@ -21,7 +21,6 @@ class NetworkPublisher {
                    std::shared_ptr<Discovery> discovery, std::uint64_t shm_domain,
                    const std::string& interface_address);
 
-  // Stops watching, then says goodbye.
   ~NetworkPublisher();
 
   NetworkPublisher(const NetworkPublisher&) = delete;

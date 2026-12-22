@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <future>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -15,6 +16,7 @@
 
 #include "collector.hpp"
 #include "doomed_child.hpp"
+#include "rtbus/detail/segment.hpp"
 
 namespace rtbus {
 namespace {
@@ -215,6 +217,47 @@ TEST(NodeTest, SubscriberReportsAPublisherOfAnotherMessageTypeOnce) {
 
   EXPECT_EQ(errors.wait_until_count(1),
             (std::vector<std::string>{"the topic carries a different message type"}));
+}
+
+// The problem goes away with the publisher, and is reported again when it comes back, though
+// no publisher of the right type was ever connected in between.
+TEST(NodeTest, SubscriberReportsAPublisherOfAnotherMessageTypeAgainOnceItCameBack) {
+  const auto topic = unique_topic("typed_again");
+  Node node("node");
+  Collector<std::string> errors;
+  SubscriberOptions options;
+  options.on_error = [&](const std::exception& error) { errors.add(error.what()); };
+  auto subscriber = node.subscribe<Pose>(topic, [](const Pose&) {}, options);
+  std::optional<Publisher<int>> publisher = node.advertise<int>(topic);
+  errors.wait_until_count(1);
+
+  publisher.reset();
+  // Five retry intervals with no publisher at all.
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  publisher = node.advertise<int>(topic);
+
+  EXPECT_EQ(errors.wait_until_count(2),
+            (std::vector<std::string>{"the topic carries a different message type",
+                                      "the topic carries a different message type"}));
+}
+
+// subscribe() throws for a topic that is full already, so only a subscriber that was waiting
+// for its publisher can find it full. One more than fit wait, and race for the slots when the
+// publisher comes: whichever loses reports, so all of them share one list of errors.
+TEST(NodeTest, AWaitingSubscriberReportsATopicThatHoldsNoMoreSubscribers) {
+  const auto topic = unique_topic("full");
+  Node node("node");
+  Collector<std::string> errors;
+  SubscriberOptions options;
+  options.on_error = [&](const std::exception& error) { errors.add(error.what()); };
+  std::vector<Subscriber<Pose>> subscribers;
+  for (std::uint32_t i = 0; i < detail::kMaxSubscribers + 1; ++i) {
+    subscribers.push_back(node.subscribe<Pose>(topic, [](const Pose&) {}, options));
+  }
+
+  auto publisher = node.advertise<Pose>(topic);
+
+  EXPECT_NE(errors.wait_until_count(1)[0].find("already has"), std::string::npos);
 }
 
 TEST(NodeTest, SecondPublisherOnATopicIsRejected) {

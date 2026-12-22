@@ -47,7 +47,8 @@ class NetworkSubscription {
   NetworkSubscription& operator=(NetworkSubscription&&) = delete;
 
  private:
-  // Picks the publisher to take messages from out of everyone alive on the topic.
+  // Picks the publisher to take messages from out of everyone alive on the topic, and, if
+  // there is an on_error, posts the publisher conflicts it finds.
   void on_topic_changed(const std::vector<Announcement>& alive, const Announcement* heard);
   // A publisher of this subscription's message type, here or elsewhere.
   [[nodiscard]] bool is_our_publisher(const Announcement& announcement) const;
@@ -62,8 +63,9 @@ class NetworkSubscription {
   // Only the thread touches it, once it has started.
   UdpSubscription udp_;
   std::uint64_t id_;
-  // The publisher to take messages from, 0 for none: written by the discovery thread, and
-  // handed to udp_ by this subscription's thread whenever datagrams arrive.
+  // The publisher to take messages from, 0 for none: written by the watch callback (first on
+  // the constructing thread, inside watch(), then on the discovery thread), and handed to udp_
+  // by this subscription's thread whenever datagrams arrive.
   std::atomic<std::uint64_t> accepted_publisher_{0};
   const ErrorCallback on_error_;
   // Touched only by the watch callback, whose calls never overlap.

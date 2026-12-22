@@ -71,7 +71,6 @@ class Received {
     return poses_;
   }
 
-  // How many of them carry `x`.
   std::size_t count_of(double x) {
     const std::lock_guard<std::mutex> lock(mutex_);
     std::size_t count = 0;

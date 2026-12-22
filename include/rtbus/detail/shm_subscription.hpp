@@ -43,7 +43,6 @@ class ShmSubscription {
  private:
   void run();
   void try_to_connect();
-  // Passes the error to on_error, unless it repeats the last one reported.
   void report_error(const std::exception& error);
   void receive_until_disconnected(SegmentConnection& connection);
   // False if the queue was empty.

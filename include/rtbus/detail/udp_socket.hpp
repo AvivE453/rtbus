@@ -22,9 +22,12 @@ class UdpSocket {
   // Receives datagrams sent to `local`. Port 0 lets the kernel pick a free one.
   [[nodiscard]] static UdpSocket bind(const Endpoint& local);
 
-  // Receives datagrams sent to the multicast `group` that arrive on the network interface
-  // whose address is `interface_address`. Any number of sockets, in any processes, can join
-  // the same group and port, and each receives its own copy.
+  // Joins the multicast `group` on the network interface whose address is
+  // `interface_address`, and receives the datagrams sent to the group and port. Not only those
+  // that arrive on that interface: IP_MULTICAST_ALL is left on, so Linux also delivers the
+  // group's datagrams from any other interface where some socket on this host joined it. Any
+  // number of sockets, in any processes, can join the same group and port, and each receives
+  // its own copy.
   [[nodiscard]] static UdpSocket join(const Endpoint& group, const std::string& interface_address);
 
   // Sends multicast out of the network interface whose address is `interface_address`.
@@ -32,9 +35,10 @@ class UdpSocket {
   [[nodiscard]] static UdpSocket multicast_sender(const std::string& interface_address);
 
   // Sends one datagram. Returns false if it was not sent: the kernel's send queue is full,
-  // or the kernel refuses it, such as with no route to the network. It never throws: a
-  // Publisher sends after shared memory has delivered the message, and an exception would
-  // tell its caller the message went nowhere.
+  // or the kernel refuses it, such as with no route to the network. It throws only
+  // std::invalid_argument, for a `to` address that is not IPv4: a Publisher sends after shared
+  // memory has delivered the message, and an exception would tell its caller the message went
+  // nowhere.
   [[nodiscard]] bool send_to(const void* data, std::size_t size, const Endpoint& to) const;
 
   // Takes the next datagram, or returns nullopt if none is waiting. A datagram larger than

@@ -12,7 +12,7 @@ namespace {
 constexpr std::uint32_t kFirstGroup = (239U << 24) | (192U << 16);
 constexpr std::uint32_t kGroupCount = 1U << 18;
 
-// Above the discovery port, 7400, and far below the ports the kernel picks for port 0.
+// Above the default discovery port, 7400, and far below the ports the kernel picks for port 0.
 constexpr std::uint16_t kFirstPort = 7410;
 constexpr std::uint16_t kPortCount = 1000;
 

@@ -24,7 +24,9 @@ inline constexpr std::uint8_t kAnnouncementVersion = 1;
 inline constexpr std::size_t kAnnouncementWireSize = 43;
 
 // How often a publisher or subscriber announces itself, and the lease it asks for: three
-// periods, so it is given up on only after three announcements in a row are lost.
+// periods. Whoever hears nothing from it for a lease gives up on it at its next tick. The
+// lease ends just as the third announcement after the last one heard is due, so two lost in
+// a row can be enough.
 inline constexpr std::chrono::milliseconds kAnnouncementPeriod{100};
 inline constexpr std::chrono::milliseconds kAnnouncementLease = 3 * kAnnouncementPeriod;
 
@@ -56,7 +58,9 @@ struct Announcement {
   std::uint32_t lease_ms = 0;
 };
 
-// A fresh id for a publisher or subscriber, from std::random_device.
+// A fresh id for a publisher or subscriber. Random, so processes on different hosts get
+// different ids without coordinating, and a restarted publisher is told apart from the one
+// it replaces.
 [[nodiscard]] std::uint64_t random_id();
 
 // Writes the announcement into out[0, kAnnouncementWireSize).

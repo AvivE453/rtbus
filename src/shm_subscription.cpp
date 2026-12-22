@@ -83,9 +83,13 @@ void ShmSubscription::try_to_connect() {
     // An exception leaving this thread would terminate the program, and the cause may pass
     // (a full topic, a publisher of another type that is replaced): report it and retry.
     report_error(error);
+    wait_before_retrying();
+    return;
   }
+  // No error this time, even if there is no publisher yet: the last problem has gone away,
+  // and is reported again if it comes back.
+  last_error_.clear();
   if (connection != nullptr) {
-    last_error_.clear();
     set_connection(std::move(connection));
   } else {
     wait_before_retrying();

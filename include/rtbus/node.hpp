@@ -15,9 +15,11 @@
 
 namespace rtbus {
 
-// One named participant in the system. Topics are shared by every process on the machine:
-// each topic is a shared-memory segment named after it. A Node runs a discovery thread that
-// tells other Nodes, on this host and beyond, which publishers and subscribers it has.
+// One named participant in the system. Within one shm domain (one kernel and one /dev/shm),
+// each topic is a shared-memory segment named after it; publishers and subscribers in
+// different shm domains, such as on other hosts, reach each other over UDP. A Node runs a
+// discovery thread that tells other Nodes, on this host and beyond, which publishers and
+// subscribers it has.
 class Node {
  public:
   // Throws std::invalid_argument if options.interface_address is not an IPv4 address, and
@@ -57,7 +59,8 @@ class Node {
  private:
   std::string name_;
   std::string interface_address_;
-  // Worked out once: it reads two files, and cannot change while the process runs.
+  // Worked out once: it reads the boot id and stats /dev/shm, and cannot change while the
+  // process runs.
   std::uint64_t shm_domain_;
   // Shared, not owned: the Node's publishers and subscribers share it too, so a Node
   // destroyed before them does not take discovery away from them.

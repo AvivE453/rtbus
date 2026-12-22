@@ -132,7 +132,8 @@ class NodeNetworkTest : public ::testing::Test {
     send(announcement);
   }
 
-  // The next announcement heard for `topic`, or nullopt if none comes within a second.
+  // The next publisher announcement heard for `topic`, or nullopt if none comes within a
+  // second.
   std::optional<Announcement> next_announcement(const std::string& topic) {
     while (const std::optional<std::vector<std::uint8_t>> datagram = receive(discovery_)) {
       const std::optional<Announcement> announcement =

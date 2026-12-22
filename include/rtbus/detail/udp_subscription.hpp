@@ -37,8 +37,9 @@ class UdpSubscription {
 
   [[nodiscard]] std::uint64_t lost() const noexcept { return tracker_.lost(); }
   [[nodiscard]] std::uint64_t stale() const noexcept { return tracker_.stale(); }
-  // Datagrams thrown away unread: not rtbus's, not this topic and message type, or not from
-  // the accepted publisher.
+  // Datagrams thrown away unread: not rtbus's, not this topic and message type, not from the
+  // accepted publisher, or malformed (a fragment count, fragment index or size that does not
+  // fit the message type).
   [[nodiscard]] std::uint64_t rejected() const noexcept { return rejected_; }
   // Messages put together whole whose checksum did not match. They are not delivered, so
   // the next message delivered counts them as lost too.
@@ -53,7 +54,7 @@ class UdpSubscription {
   [[nodiscard]] bool is_assembling(const DatagramHeader& header) const;
   [[nodiscard]] bool interrupts_a_newer_message(const DatagramHeader& header) const;
   void start_assembling(const DatagramHeader& header);
-  // Copies the fragment into place. Returns false for a fragment that is already there.
+  // Returns false for a fragment that is already there.
   [[nodiscard]] bool add_fragment(const DatagramHeader& header);
   [[nodiscard]] std::uint8_t* message_bytes() {
     return reinterpret_cast<std::uint8_t*>(message_.data());
