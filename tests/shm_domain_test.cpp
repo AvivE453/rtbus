@@ -1,8 +1,6 @@
 #include "rtbus/detail/shm_domain.hpp"
 
 #include <gtest/gtest.h>
-#include <sched.h>
-#include <sys/mount.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -11,6 +9,7 @@
 #include <optional>
 #include <system_error>
 
+#include "private_shm.hpp"
 #include "rtbus/shared_memory_region.hpp"
 #include "unique_shm_name.hpp"
 
@@ -44,12 +43,7 @@ std::optional<ChildView> look_from_a_child(ShmView view) {
   const pid_t pid = ::fork();
   if (pid == 0) {
     ::close(ends[0]);
-    // A user namespace makes the child root over a mount namespace of its own, without
-    // being root on the machine; the new tmpfs is seen there only, and our /dev/shm stays.
-    if (view == ShmView::kItsOwn &&
-        (::unshare(CLONE_NEWUSER | CLONE_NEWNS) != 0 ||
-         ::mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr) != 0 ||
-         ::mount("tmpfs", "/dev/shm", "tmpfs", 0, nullptr) != 0)) {
+    if (view == ShmView::kItsOwn && !test_support::take_a_private_shm()) {
       ::_exit(kNoPrivateShm);
     }
     ChildView seen;

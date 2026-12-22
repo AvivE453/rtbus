@@ -32,6 +32,7 @@ add_executable(rtbus_tests
   shm_transport_test.cpp
   subscriber_network_test.cpp
   topic_endpoint_test.cpp
+  two_domains_test.cpp
   udp_publisher_test.cpp
   udp_socket_test.cpp
   udp_subscription_test.cpp
