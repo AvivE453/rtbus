@@ -22,13 +22,12 @@ struct SubscriberOptions {
   // Called when something is wrong with the topic's publishers: one of another message type,
   // here or elsewhere, or two of them alive at once, which only publishers in different shm
   // domains can manage, since shared memory refuses a second. Each problem is reported when
-  // it appears, and again only after it has gone away. The subscriber keeps going meanwhile:
-  // it takes messages from the publisher in its own shm domain, if there is one, and from one
-  // publisher elsewhere, keeping to the one it has while that one lives. With one of each, the
-  // callback gets both streams, interleaved. Runs on one of the subscriber's threads, never at
-  // once with the message callback, and like it must not throw. A publisher that crashed and
-  // was replaced is no second publisher: its lease runs out without its renewing it. Empty
-  // by default: errors are not reported.
+  // it appears, and again only after it has gone away. The subscriber keeps going meanwhile
+  // with one publisher, if any: the one in its own shm domain if there is one, and otherwise
+  // one elsewhere, keeping to it while it lives. Runs on one of the subscriber's threads,
+  // never at once with the message callback, and like it must not throw. A publisher that
+  // crashed and was replaced is no second publisher: its lease runs out without its renewing
+  // it. Empty by default: errors are not reported.
   std::function<void(const std::exception&)> on_error = nullptr;
 };
 

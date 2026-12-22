@@ -4,6 +4,7 @@
 #include <sys/eventfd.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstdint>
@@ -75,19 +76,27 @@ void NetworkSubscription::on_topic_changed(const std::vector<Announcement>& aliv
   // take. A datagram checked against the old id a moment longer is one this subscription
   // would have taken or dropped anyway, had discovery heard the news a moment later.
   const std::uint64_t current = accepted_publisher_.load(std::memory_order_relaxed);
+  // One here is read through shared memory. While it lives, taking one elsewhere too would
+  // hand the callback two streams, interleaved, so the subscriber keeps to the one here.
+  const bool publisher_here =
+      std::any_of(alive.begin(), alive.end(), [this](const Announcement& announcement) {
+        return is_our_publisher(announcement) && announcement.shm_domain == shm_domain_;
+      });
   std::uint64_t chosen = 0;
-  for (const Announcement& announcement : alive) {
-    if (!is_publisher_elsewhere(announcement)) {
-      continue;
-    }
-    // While the publisher it has lives, it keeps it: with two publishers on the topic, it
-    // would otherwise jump between them, and count each jump's gap as lost.
-    if (announcement.id == current) {
-      chosen = current;
-      break;
-    }
-    if (chosen == 0) {
-      chosen = announcement.id;
+  if (!publisher_here) {
+    for (const Announcement& announcement : alive) {
+      if (!is_our_publisher(announcement)) {
+        continue;
+      }
+      // While the publisher it has lives, it keeps it: with two publishers on the topic, it
+      // would otherwise jump between them, and count each jump's gap as lost.
+      if (announcement.id == current) {
+        chosen = current;
+        break;
+      }
+      if (chosen == 0) {
+        chosen = announcement.id;
+      }
     }
   }
   accepted_publisher_.store(chosen, std::memory_order_relaxed);
@@ -97,8 +106,8 @@ void NetworkSubscription::on_topic_changed(const std::vector<Announcement>& aliv
   }
 }
 
-bool NetworkSubscription::is_publisher_elsewhere(const Announcement& announcement) const {
-  return announcement.role == Role::kPublisher && announcement.shm_domain != shm_domain_ &&
+bool NetworkSubscription::is_our_publisher(const Announcement& announcement) const {
+  return announcement.role == Role::kPublisher &&
          announcement.type_fingerprint == type_fingerprint_;
 }
 

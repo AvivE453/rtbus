@@ -241,7 +241,8 @@ TEST_F(SubscriberNetworkTest, ASubscriberReceivesMessagesFromAPublisherElsewhere
 // The stranger was never announced, the publisher here is read through shared memory, and a
 // subscriber elsewhere publishes nothing to take. All three send before the real publisher
 // elsewhere is even announced, so the subscription takes them or not whatever the timing:
-// only the real one's poses, x = 4, may arrive.
+// only the real one's poses, x = 4, may arrive. The publisher here says goodbye first, or
+// the subscription would take nothing over UDP at all.
 TEST_F(SubscriberNetworkTest, TakesNothingFromAStrangerAPublisherHereOrASubscriber) {
   const std::string topic = unique_topic("pose");
   Node node("node", options());
@@ -260,6 +261,7 @@ TEST_F(SubscriberNetworkTest, TakesNothingFromAStrangerAPublisherHereOrASubscrib
     here.publish(&poses[1], sizeof(Pose));
     subscriber_elsewhere.publish(&poses[2], sizeof(Pose));
   }
+  say_goodbye(here);
   UdpPublisher real = publisher_of(topic);
   announce(real, elsewhere_);
   publish_until_one_more_arrives(real, 4, received);
@@ -362,12 +364,44 @@ TEST_F(SubscriberNetworkTest, KeepsToItsPublisherWhenASecondOneAppears) {
   EXPECT_EQ(received.count_of(2), 0u);
 }
 
+// Two publishers on one topic, one here and one elsewhere: the subscriber keeps to the one
+// here, rather than hand the callback both streams, interleaved. The poses from elsewhere go
+// out once discovery has heard of both, and are handled before the check.
+TEST_F(SubscriberNetworkTest, TakesNothingFromElsewhereWhileAPublisherHereLives) {
+  const std::string topic = unique_topic("pose");
+  Node node("node", options());
+  Received received;
+  Publisher<Pose> here = node.advertise<Pose>(topic);
+  // After the publisher, so it is connected, and gets the very next message.
+  const Subscriber<Pose> subscriber = node.subscribe<Pose>(topic, received.callback());
+  UdpPublisher elsewhere = publisher_of(topic);
+  announce(elsewhere, elsewhere_);
+  std::this_thread::sleep_for(kSettle);
+
+  for (std::uint32_t sequence = 0; sequence < 3; ++sequence) {
+    const Pose pose{2, 0, sequence};
+    elsewhere.publish(&pose, sizeof(pose));
+  }
+  std::this_thread::sleep_for(kSettle);
+  here.publish(Pose{1, 0, 0});
+  while (received.count_of(1) == 0) {
+    std::this_thread::sleep_for(milliseconds{1});
+  }
+
+  EXPECT_EQ(received.count_of(2), 0u) << "a pose from elsewhere got in beside the one here";
+}
+
 // One publisher writes shared memory, another sends over UDP, so both of the subscriber's
 // threads deliver at once. A short pause inside the callback widens the window in which two
-// calls would overlap without the lock.
+// calls would overlap without the lock. Once discovery hears of a publisher here, the
+// subscription takes nothing over UDP; so the one here is on a Node of another discovery
+// port, which plays the moment before discovery has heard of it, drawn out.
 TEST_F(SubscriberNetworkTest, TheCallbackNeverRunsOnBothThreadsAtOnce) {
   const std::string topic = unique_topic("pose");
   Node node("node", options());
+  NodeOptions unheard_options = options();
+  unheard_options.discovery_port = 0;
+  Node unheard("unheard", unheard_options);
   std::atomic<int> inside{0};
   std::atomic<bool> overlapped{false};
   std::atomic<int> from_shm{0};
@@ -380,7 +414,7 @@ TEST_F(SubscriberNetworkTest, TheCallbackNeverRunsOnBothThreadsAtOnce) {
     ++(pose.x == 1 ? from_shm : from_udp);
     inside.fetch_sub(1);
   });
-  Publisher<Pose> here = node.advertise<Pose>(topic);
+  Publisher<Pose> here = unheard.advertise<Pose>(topic);
   UdpPublisher elsewhere = publisher_of(topic);
   announce(elsewhere, elsewhere_);
 

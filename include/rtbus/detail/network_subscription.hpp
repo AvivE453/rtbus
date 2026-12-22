@@ -20,8 +20,10 @@ namespace rtbus::detail {
 // The network side of a Subscriber. It announces the subscriber to discovery for as long as
 // it lives, so publishers elsewhere know to send over UDP, and runs a thread that receives
 // the topic's datagrams. It takes messages only from a publisher alive outside this
-// process's shm domain: a publisher inside it is read through shared memory, and taking its
-// datagrams too, sent for some subscriber elsewhere, would deliver each message twice.
+// process's shm domain, and none while one of the message type lives inside it: that one is
+// read through shared memory, and taking its datagrams too, sent for some subscriber
+// elsewhere, would deliver each message twice, and taking another's would interleave two
+// streams.
 // It reports what is wrong with the topic's publishers that shared memory cannot see: a
 // publisher elsewhere of another message type, and two live publishers.
 class NetworkSubscription {
@@ -47,7 +49,8 @@ class NetworkSubscription {
  private:
   // Picks the publisher to take messages from out of everyone alive on the topic.
   void on_topic_changed(const std::vector<Announcement>& alive, const Announcement* heard);
-  [[nodiscard]] bool is_publisher_elsewhere(const Announcement& announcement) const;
+  // A publisher of this subscription's message type, here or elsewhere.
+  [[nodiscard]] bool is_our_publisher(const Announcement& announcement) const;
   // Hands the problems found to the thread, which reports them.
   void post(PublisherConflicts::Found found);
   void report_posted();

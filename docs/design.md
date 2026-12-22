@@ -84,8 +84,10 @@ For a publisher and subscribers on different hosts. `Node` does not use it yet.
   that some pair does is about 2%. Every datagram carries its topic's id, so a subscriber drops
   the other topic's datagrams. The cost is traffic, not wrong messages.
 - **UDP and one publisher per topic:** shared memory enforces it, since a second publisher
-  cannot create the topic's segment. Over UDP nothing enforces it yet: a second host publishing
-  the same topic would mix its messages with the first one's.
+  cannot create the topic's segment. Over UDP nothing can stop a second host from publishing
+  the same topic. A subscriber reports it through `SubscriberOptions::on_error` and keeps to
+  one publisher meanwhile: the one in its own shm domain if there is one, and otherwise the
+  one elsewhere it already has.
 - **No security:** messages are neither authenticated nor encrypted. Anyone on the network can
   read them or send forged ones. rtbus is meant for a closed network, such as the one inside a
   robot.
