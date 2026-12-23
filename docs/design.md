@@ -173,6 +173,9 @@ that thread reports.
   the same topic. A subscriber reports it through `SubscriberOptions::on_error` and keeps to
   one publisher meanwhile: the one in its own shm domain if there is one, and otherwise the
   one elsewhere it already has.
+- **Late error reports:** `on_error` waits for the same mutex as the message callback, and the
+  mutex does not hand out turns in order. While messages arrive faster than the callback
+  handles them, a report can be delayed.
 - **No security:** messages are neither authenticated nor encrypted. Anyone on the network can
   read them or send forged ones. rtbus is meant for a closed network, such as the one inside a
   robot.

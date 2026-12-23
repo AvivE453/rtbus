@@ -395,6 +395,9 @@ TEST_F(SubscriberNetworkTest, TakesNothingFromElsewhereWhileAPublisherHereLives)
 // calls would overlap without the lock. Once discovery hears of a publisher here, the
 // subscription takes nothing over UDP; so the one here is on a Node of another discovery
 // port, which plays the moment before discovery has heard of it, drawn out.
+// Each side stops publishing once enough of its messages were delivered. The callback's lock is
+// not fair: a side that never stopped could keep the other from its turn for as long as the
+// test runs.
 TEST_F(SubscriberNetworkTest, TheCallbackNeverRunsOnBothThreadsAtOnce) {
   const std::string topic = unique_topic("pose");
   Node node("node", options());
@@ -417,19 +420,20 @@ TEST_F(SubscriberNetworkTest, TheCallbackNeverRunsOnBothThreadsAtOnce) {
   UdpPublisher elsewhere = publisher_of(topic);
   announce(elsewhere, elsewhere_);
 
-  std::atomic<bool> stop{false};
   std::thread udp_thread([&] {
-    for (std::uint32_t sequence = 0; !stop; ++sequence) {
+    for (std::uint32_t sequence = 0; from_udp < 200; ++sequence) {
       const Pose pose{2, 0, sequence};
       elsewhere.publish(&pose, sizeof(pose));
       std::this_thread::sleep_for(std::chrono::microseconds{50});
     }
   });
-  for (std::uint32_t sequence = 0; from_shm < 200 || from_udp < 200; ++sequence) {
+  while (from_udp == 0) {
+    std::this_thread::sleep_for(milliseconds{1});
+  }
+  for (std::uint32_t sequence = 0; from_shm < 200; ++sequence) {
     here.publish(Pose{1, 0, sequence});
     std::this_thread::sleep_for(std::chrono::microseconds{50});
   }
-  stop = true;
   udp_thread.join();
 
   EXPECT_FALSE(overlapped);
