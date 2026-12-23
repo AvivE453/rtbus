@@ -7,6 +7,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <mutex>
 #include <optional>
@@ -15,6 +16,8 @@
 #include <vector>
 
 #include "rtbus/detail/announcement.hpp"
+#include "rtbus/detail/crc32.hpp"
+#include "rtbus/detail/datagram_header.hpp"
 #include "rtbus/detail/discovery.hpp"
 #include "rtbus/detail/message_type.hpp"
 #include "rtbus/detail/shm_domain.hpp"
@@ -69,6 +72,14 @@ class Received {
   std::vector<Pose> poses() {
     const std::lock_guard<std::mutex> lock(mutex_);
     return poses_;
+  }
+
+  // Returns once `count` poses have arrived. A pose that never comes fails through the ctest
+  // TIMEOUT.
+  void wait_for(std::size_t count) {
+    while (poses().size() < count) {
+      std::this_thread::sleep_for(milliseconds{1});
+    }
   }
 
   std::size_t count_of(double x) {
@@ -150,6 +161,39 @@ class SubscriberNetworkTest : public ::testing::Test {
     announcement.role = role;
     announcement.lease_ms = 60'000;
     send(announcement);
+  }
+
+  // Sends one pose in the name of `publisher`, with a sequence number and a checksum no real
+  // publisher would pick.
+  void send_by_hand(const UdpPublisher& publisher, const std::string& topic, std::uint64_t sequence,
+                    const Pose& pose, std::uint32_t checksum) {
+    detail::DatagramHeader header;
+    header.topic_id = topic_id(topic);
+    header.type_fingerprint = detail::message_type<Pose>().fingerprint;
+    header.publisher_id = publisher.id();
+    header.sequence = sequence;
+    header.message_size = sizeof(Pose);
+    header.fragment_count = 1;
+    header.checksum = checksum;
+    std::array<std::uint8_t, detail::kHeaderWireSize + sizeof(Pose)> datagram{};
+    detail::encode(header, datagram.data());
+    std::memcpy(datagram.data() + detail::kHeaderWireSize, &pose, sizeof(pose));
+    ASSERT_TRUE(sender_.send_to(datagram.data(), datagram.size(), detail::topic_endpoint(topic)));
+  }
+
+  void send_by_hand(const UdpPublisher& publisher, const std::string& topic, std::uint64_t sequence,
+                    const Pose& pose) {
+    send_by_hand(publisher, topic, sequence, pose, detail::crc32(&pose, sizeof(pose)));
+  }
+
+  // Sends message 0 again and again until it is delivered: the first copies go out before the
+  // subscriber has heard of the publisher. The copies after it are stale, not lost.
+  void deliver_message_0(const UdpPublisher& publisher, const std::string& topic,
+                         Received& received) {
+    while (received.poses().empty()) {
+      send_by_hand(publisher, topic, 0, Pose{0, 0, 0});
+      std::this_thread::sleep_for(milliseconds{1});
+    }
   }
 
   void say_goodbye(const UdpPublisher& publisher) {
@@ -437,6 +481,116 @@ TEST_F(SubscriberNetworkTest, TheCallbackNeverRunsOnBothThreadsAtOnce) {
   udp_thread.join();
 
   EXPECT_FALSE(overlapped);
+}
+
+TEST_F(SubscriberNetworkTest, CountsTheMessagesLostOverUdp) {
+  const std::string topic = unique_topic("pose");
+  Node node("node", options());
+  Received received;
+  const Subscriber<Pose> subscriber = node.subscribe<Pose>(topic, received.callback());
+  const UdpPublisher elsewhere = publisher_of(topic);
+  announce(elsewhere, elsewhere_);
+  deliver_message_0(elsewhere, topic, received);
+  EXPECT_EQ(subscriber.lost(), 0u);
+
+  send_by_hand(elsewhere, topic, 3, Pose{3, 0, 3});  // 1 and 2 never come
+  received.wait_for(2);
+
+  EXPECT_EQ(subscriber.lost(), 2u);
+  EXPECT_EQ(subscriber.corrupted(), 0u);
+  EXPECT_EQ(subscriber.dropped(), 0u);
+}
+
+TEST_F(SubscriberNetworkTest, CountsAMessageDamagedOnTheWayAndDoesNotDeliverIt) {
+  const std::string topic = unique_topic("pose");
+  Node node("node", options());
+  Received received;
+  const Subscriber<Pose> subscriber = node.subscribe<Pose>(topic, received.callback());
+  const UdpPublisher elsewhere = publisher_of(topic);
+  announce(elsewhere, elsewhere_);
+  deliver_message_0(elsewhere, topic, received);
+
+  const Pose sent{1, 0, 1};
+  const Pose damaged{100, 0, 1};
+  send_by_hand(elsewhere, topic, 1, damaged, detail::crc32(&sent, sizeof(sent)));
+  send_by_hand(elsewhere, topic, 2, Pose{2, 0, 2});
+  received.wait_for(2);
+
+  EXPECT_EQ(received.count_of(100), 0u);
+  EXPECT_EQ(subscriber.corrupted(), 1u);
+  EXPECT_EQ(subscriber.lost(), 1u) << "a damaged message is a lost one too";
+}
+
+// The counts are read here while the subscriber's UDP thread raises them: tsan reports a data
+// race if they are not atomic.
+TEST_F(SubscriberNetworkTest, TheCountsCanBeReadWhileMessagesArrive) {
+  const std::string topic = unique_topic("pose");
+  Node node("node", options());
+  Received received;
+  const Subscriber<Pose> subscriber = node.subscribe<Pose>(topic, received.callback());
+  const UdpPublisher elsewhere = publisher_of(topic);
+  announce(elsewhere, elsewhere_);
+  deliver_message_0(elsewhere, topic, received);
+
+  std::uint64_t sequence = 1;
+  while (subscriber.lost() < 50 || subscriber.corrupted() < 50) {
+    const Pose pose{1, 0, 0};
+    send_by_hand(elsewhere, topic, sequence, pose, /*checksum=*/0);
+    send_by_hand(elsewhere, topic, sequence + 1, pose);
+    sequence += 2;
+  }
+}
+
+// Behind the callback's lock, asking for the counts inside the callback would hang.
+TEST_F(SubscriberNetworkTest, TheCallbackCanAskHowManyMessagesAreMissingBeforeItsOwn) {
+  const std::string topic = unique_topic("pose");
+  Node node("node", options());
+  Received received;
+  std::atomic<const Subscriber<Pose>*> asked{nullptr};
+  std::atomic<std::uint64_t> lost_inside{0};
+  const Subscriber<Pose> subscriber = node.subscribe<Pose>(topic, [&](const Pose& pose) {
+    lost_inside = asked.load()->lost();
+    received.callback()(pose);
+  });
+  asked = &subscriber;
+  const UdpPublisher elsewhere = publisher_of(topic);
+  announce(elsewhere, elsewhere_);
+  deliver_message_0(elsewhere, topic, received);
+
+  send_by_hand(elsewhere, topic, 3, Pose{3, 0, 3});
+  received.wait_for(2);
+
+  EXPECT_EQ(lost_inside, 2u);
+}
+
+TEST_F(SubscriberNetworkTest, AMessageOverwrittenInSharedMemoryIsDroppedNotLost) {
+  const std::string topic = unique_topic("pose");
+  Node node("node", options());
+  Publisher<Pose> publisher = node.advertise<Pose>(topic);
+  SubscriberOptions one_place;
+  one_place.queue_capacity = 1;
+  std::atomic<bool> release{false};
+  std::atomic<std::uint32_t> last{0};
+  const Subscriber<Pose> subscriber = node.subscribe<Pose>(
+      topic,
+      [&](const Pose& pose) {
+        while (!release) {
+          std::this_thread::sleep_for(milliseconds{1});
+        }
+        last = pose.sequence;
+      },
+      one_place);
+
+  for (std::uint32_t sequence = 1; sequence <= 5; ++sequence) {
+    publisher.publish(Pose{1, 0, sequence});
+  }
+  release = true;
+  while (last != 5) {
+    std::this_thread::sleep_for(milliseconds{1});
+  }
+
+  EXPECT_GT(subscriber.dropped(), 0u);
+  EXPECT_EQ(subscriber.lost(), 0u);
 }
 
 TEST_F(SubscriberNetworkTest, ReportsAPublisherElsewhereOfAnotherType) {

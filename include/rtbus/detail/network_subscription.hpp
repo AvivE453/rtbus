@@ -46,6 +46,10 @@ class NetworkSubscription {
   NetworkSubscription(NetworkSubscription&&) = delete;
   NetworkSubscription& operator=(NetworkSubscription&&) = delete;
 
+  // Any thread may ask, the one running the callback included.
+  [[nodiscard]] std::uint64_t lost() const noexcept { return udp_.lost(); }
+  [[nodiscard]] std::uint64_t corrupted() const noexcept { return udp_.corrupted(); }
+
  private:
   // Picks the publisher to take messages from out of everyone alive on the topic, and, if
   // there is an on_error, posts the publisher conflicts it finds.
@@ -60,7 +64,7 @@ class NetworkSubscription {
   std::shared_ptr<Discovery> discovery_;
   std::uint64_t shm_domain_;
   std::uint64_t type_fingerprint_;
-  // Only the thread touches it, once it has started.
+  // Only the thread touches it, once it has started, except to read lost() and corrupted().
   UdpSubscription udp_;
   std::uint64_t id_;
   // The publisher to take messages from, 0 for none: written by the watch callback (first on

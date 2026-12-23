@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -42,8 +43,10 @@ class UdpSubscription {
   // fit the message type).
   [[nodiscard]] std::uint64_t rejected() const noexcept { return rejected_; }
   // Messages put together whole whose checksum did not match. They are not delivered, so
-  // the next message delivered counts them as lost too.
-  [[nodiscard]] std::uint64_t corrupted() const noexcept { return corrupted_; }
+  // the next message delivered counts them as lost too. Any thread may ask, as for lost().
+  [[nodiscard]] std::uint64_t corrupted() const noexcept {
+    return corrupted_.load(std::memory_order_relaxed);
+  }
 
   [[nodiscard]] int fd() const noexcept { return socket_.fd(); }
   [[nodiscard]] Endpoint local_endpoint() const { return socket_.local_endpoint(); }
@@ -81,7 +84,8 @@ class UdpSubscription {
   Callback callback_;
   SequenceTracker tracker_;
   std::uint64_t rejected_ = 0;
-  std::uint64_t corrupted_ = 0;
+  // Relaxed: a count read on its own, which hands over no other data.
+  std::atomic<std::uint64_t> corrupted_{0};
   std::uint16_t fragment_count_;
   std::vector<Block> message_;
   // One flag per fragment: a fragment delivered twice must not stand in for a missing one.

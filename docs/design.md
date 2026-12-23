@@ -52,7 +52,8 @@ describes.
   messages skipped over (`lost()`), including any that arrive late after all, since those are
   not delivered. A message older than the last one delivered is dropped (`stale()`), and so is
   a reassembled message whose CRC-32 does not match (`corrupted()`).
-  `Subscriber` does not offer these counts yet.
+  `Subscriber` offers `lost()` and `corrupted()`. A gap shows only once a later message
+  arrives, so the last messages a publisher sends can be lost without being counted.
 - **No queue.** A message that arrives over UDP goes to the callback as soon as it is whole:
   `SubscriberOptions::queue_capacity` and `wait_mode` apply to shared memory only.
 - **Topic addresses come from topic names.** A topic's multicast group and port are worked out

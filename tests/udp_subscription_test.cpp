@@ -18,14 +18,12 @@ namespace {
 const std::string loopback = "127.0.0.1";
 const MessageType int_type = message_type<int>();
 
-// A subscription to "pose" on a fresh group on loopback, that takes messages from
-// publisher 1, the one pose_header() names, and appends each it delivers to `received`.
+// A subscription to "pose" on a fresh group on loopback, that appends each message it
+// delivers to `received`.
 UdpSubscription subscribe(std::vector<int>& received) {
-  UdpSubscription subscription(
+  return UdpSubscription(
       "pose", int_type, {"239.255.0.1", 0}, loopback,
       [&received](const void* message) { received.push_back(*static_cast<const int*>(message)); });
-  subscription.accept_only(1);
-  return subscription;
 }
 
 // The header a publisher of "pose" would send for `value` with this sequence number.
@@ -75,14 +73,11 @@ Image make_image(std::uint8_t seed) {
   return image;
 }
 
-// Takes messages from publisher 1, the one send_fragment() names.
 UdpSubscription subscribe_to_images(std::vector<Image>& received) {
-  UdpSubscription subscription("camera", image_type, {"239.255.0.1", 0}, loopback,
-                               [&received](const void* message) {
-                                 received.push_back(*static_cast<const Image*>(message));
-                               });
-  subscription.accept_only(1);
-  return subscription;
+  return UdpSubscription("camera", image_type, {"239.255.0.1", 0}, loopback,
+                         [&received](const void* message) {
+                           received.push_back(*static_cast<const Image*>(message));
+                         });
 }
 
 // Sends one fragment of `image` by hand, as message `sequence` of publisher 1, so a test
@@ -128,6 +123,7 @@ TEST(UdpSubscriptionTest, DeliversEveryMessageAPublisherSendsInOrder) {
 TEST(UdpSubscriptionTest, CountsTheMessagesSkippedOverAsLost) {
   std::vector<int> received;
   UdpSubscription subscription = subscribe(received);
+  subscription.accept_only(1);
 
   send(subscription, pose_header(0, 10), 10);
   send(subscription, pose_header(3, 13), 13);
@@ -141,6 +137,7 @@ TEST(UdpSubscriptionTest, CountsTheMessagesSkippedOverAsLost) {
 TEST(UdpSubscriptionTest, DropsAMessageOlderThanTheLastDelivered) {
   std::vector<int> received;
   UdpSubscription subscription = subscribe(received);
+  subscription.accept_only(1);
 
   send(subscription, pose_header(5, 15), 15);
   send(subscription, pose_header(2, 12), 12);
@@ -154,6 +151,7 @@ TEST(UdpSubscriptionTest, DropsAMessageOlderThanTheLastDelivered) {
 TEST(UdpSubscriptionTest, RejectsADatagramOfAnotherTopic) {
   std::vector<int> received;
   UdpSubscription sub = subscribe(received);
+  sub.accept_only(1);
   DatagramHeader header = pose_header(5, 99);
   header.topic_id = fnv1a("speed", 5);
   send(sub, header, 99);
@@ -186,6 +184,7 @@ TEST(UdpSubscriptionTest, PutsAMessageOfSeveralFragmentsBackTogether) {
 TEST(UdpSubscriptionTest, PutsEachFragmentInItsPlaceWhateverOrderTheyArriveIn) {
   std::vector<Image> received;
   UdpSubscription subscription = subscribe_to_images(received);
+  subscription.accept_only(1);
   const Image image = make_image(7);
 
   for (const std::uint16_t index : std::array<std::uint16_t, 3>{2, 1, 0}) {
@@ -201,6 +200,7 @@ TEST(UdpSubscriptionTest, PutsEachFragmentInItsPlaceWhateverOrderTheyArriveIn) {
 TEST(UdpSubscriptionTest, GivesUpAMessageMissingAFragmentAndCountsItLost) {
   std::vector<Image> received;
   UdpSubscription subscription = subscribe_to_images(received);
+  subscription.accept_only(1);
   const Image first = make_image(1);
   const Image second = make_image(2);
   const Image third = make_image(3);
@@ -224,6 +224,7 @@ TEST(UdpSubscriptionTest, GivesUpAMessageMissingAFragmentAndCountsItLost) {
 TEST(UdpSubscriptionTest, DropsAMessageWhoseChecksumDoesNotMatch) {
   std::vector<int> received;
   UdpSubscription subscription = subscribe(received);
+  subscription.accept_only(1);
 
   send(subscription, pose_header(0, 10), 11);  // the header's checksum is for 10
   receive_until_quiet(subscription);
@@ -235,6 +236,7 @@ TEST(UdpSubscriptionTest, DropsAMessageWhoseChecksumDoesNotMatch) {
 TEST(UdpSubscriptionTest, ALateFragmentOfAnOlderMessageDoesNotInterruptANewerOne) {
   std::vector<Image> received;
   UdpSubscription subscription = subscribe_to_images(received);
+  subscription.accept_only(1);
   const Image first = make_image(1);
   const Image second = make_image(2);
 
@@ -253,6 +255,7 @@ TEST(UdpSubscriptionTest, ALateFragmentOfAnOlderMessageDoesNotInterruptANewerOne
 TEST(UdpSubscriptionTest, ADatagramOfAnotherTopicDoesNotInterruptAMessage) {
   std::vector<Image> received;
   UdpSubscription subscription = subscribe_to_images(received);
+  subscription.accept_only(1);
   const Image image = make_image(4);
 
   send_fragment(subscription, 0, image, 0);
@@ -269,6 +272,7 @@ TEST(UdpSubscriptionTest, ADatagramOfAnotherTopicDoesNotInterruptAMessage) {
 TEST(UdpSubscriptionTest, TakesNothingFromAPublisherItWasNotToldToAccept) {
   std::vector<int> received;
   UdpSubscription subscription = subscribe(received);
+  subscription.accept_only(1);
   DatagramHeader stranger = pose_header(0, 10);
   stranger.publisher_id = 2;
 
@@ -285,6 +289,7 @@ TEST(UdpSubscriptionTest, TakesNothingFromAPublisherItWasNotToldToAccept) {
 TEST(UdpSubscriptionTest, TakesMessagesFromANewlyAcceptedPublisherOnly) {
   std::vector<int> received;
   UdpSubscription subscription = subscribe(received);
+  subscription.accept_only(1);
   send(subscription, pose_header(5, 15), 15);
   receive_until_quiet(subscription);
   DatagramHeader successor = pose_header(0, 20);
@@ -306,6 +311,7 @@ TEST(UdpSubscriptionTest, TakesMessagesFromANewlyAcceptedPublisherOnly) {
 TEST(UdpSubscriptionTest, AStrangersFragmentDoesNotInterruptAMessage) {
   std::vector<Image> received;
   UdpSubscription subscription = subscribe_to_images(received);
+  subscription.accept_only(1);
   const Image image = make_image(3);
   send_fragment(subscription, 0, image, 0);
   DatagramHeader stranger;

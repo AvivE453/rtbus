@@ -14,7 +14,7 @@ SequenceTracker::Verdict SequenceTracker::on_message(std::uint64_t publisher_id,
     ++stale_;
     return Verdict::kStale;
   } else {
-    lost_ += sequence - next_sequence_;
+    lost_.fetch_add(sequence - next_sequence_, std::memory_order_relaxed);
     next_sequence_ = sequence + 1;
     return Verdict::kDeliver;
   }

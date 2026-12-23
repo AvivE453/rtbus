@@ -43,7 +43,7 @@ void UdpSubscription::handle_datagram(std::size_t size) {
     return;
   }
   if (crc32(message_bytes(), type_.size) != header->checksum) {
-    ++corrupted_;
+    corrupted_.fetch_add(1, std::memory_order_relaxed);
     return;
   }
   if (tracker_.on_message(header->publisher_id, header->sequence) ==
