@@ -66,7 +66,7 @@ NetworkSubscription::~NetworkSubscription() {
   discovery_->withdraw(id_);
   const std::uint64_t one = 1;
   // Fails only if the counter would pass its maximum, which one write cannot do.
-  static_cast<void>(::write(stop_.get(), &one, sizeof(one)));
+  [[maybe_unused]] const ssize_t written = ::write(stop_.get(), &one, sizeof(one));
   thread_.join();
 }
 
@@ -126,13 +126,13 @@ void NetworkSubscription::post(PublisherConflicts::Found found) {
   posted_.fetch_or(problems, std::memory_order_relaxed);
   const std::uint64_t one = 1;
   // Fails only if the counter would pass its maximum, which takes 2^64 - 1 posts.
-  static_cast<void>(::write(posted_signal_.get(), &one, sizeof(one)));
+  [[maybe_unused]] const ssize_t written = ::write(posted_signal_.get(), &one, sizeof(one));
 }
 
 void NetworkSubscription::report_posted() {
   std::uint64_t count = 0;
   // Reading resets the counter, so poll() waits again until the next post.
-  static_cast<void>(::read(posted_signal_.get(), &count, sizeof(count)));
+  [[maybe_unused]] const ssize_t size = ::read(posted_signal_.get(), &count, sizeof(count));
   const unsigned problems = posted_.exchange(0, std::memory_order_relaxed);
   if ((problems & kAnotherType) != 0) {
     on_error_(std::invalid_argument("a publisher elsewhere carries a different message type"));

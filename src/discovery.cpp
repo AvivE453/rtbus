@@ -35,7 +35,7 @@ Discovery::Discovery(const Endpoint& group, const std::string& interface_address
 Discovery::~Discovery() {
   const std::uint64_t one = 1;
   // Fails only if the counter would pass its maximum, which one write cannot do.
-  static_cast<void>(::write(stop_.get(), &one, sizeof(one)));
+  [[maybe_unused]] const ssize_t written = ::write(stop_.get(), &one, sizeof(one));
   thread_.join();
 
   // Only now that the thread is gone: an Alive sent after the goodbye would bring the
