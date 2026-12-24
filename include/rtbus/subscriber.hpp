@@ -31,7 +31,8 @@ class Subscriber {
 
   // Messages sent over UDP that were skipped over: a later one was delivered first. A message
   // is only known to be missing once a later one arrives, so the last ones a publisher sends
-  // can be lost without being counted. Like corrupted(), it may be called on any thread, and
+  // can be lost without being counted. Like corrupted(), it counts for as long as the Subscriber
+  // lives, whichever publisher the messages came from, and may be called on any thread, and
   // inside the callback, where it already counts the messages missing before the current one.
   [[nodiscard]] std::uint64_t lost() const { return parts_->network.lost(); }
 

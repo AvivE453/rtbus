@@ -56,6 +56,18 @@ TEST(SequenceTrackerTest, FollowsANewPublisherFromItsOwnFirstMessage) {
   EXPECT_EQ(tracker.stale(), 0u);
 }
 
+TEST(SequenceTrackerTest, KeepsTheCountWhenANewPublisherTakesOver) {
+  SequenceTracker tracker;
+  tracker.on_message(kPublisherA, 0);
+  tracker.on_message(kPublisherA, 3);  // 1 and 2 are lost
+
+  tracker.on_message(kPublisherB, 0);
+  EXPECT_EQ(tracker.lost(), 2u);
+
+  tracker.on_message(kPublisherB, 5);  // 1 to 4 are lost
+  EXPECT_EQ(tracker.lost(), 6u);
+}
+
 TEST(SequenceTrackerTest, TreatsAMessageOlderThanTheLastDeliveredAsStale) {
   SequenceTracker tracker;
   tracker.on_message(kPublisherA, 0);
