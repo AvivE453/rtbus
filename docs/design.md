@@ -221,7 +221,7 @@ include/rtbus/          public headers
 include/rtbus/detail/   the internals of both transports and of discovery
 src/                    library sources
 tests/                  GoogleTest suites and the stress test
-tests/containers/       two programs that talk to each other, to run in two containers
+tests/containers/       two programs that talk over UDP, and run.sh, which runs them in two containers
 bench/                  latency harness, microbenchmarks and results
 docs/                   this file
 ```
