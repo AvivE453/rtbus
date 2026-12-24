@@ -48,3 +48,9 @@ add_executable(rtbus_stress stress.cpp)
 target_link_libraries(rtbus_stress PRIVATE rtbus::rtbus rtbus_warnings)
 add_test(NAME Stress.Short COMMAND rtbus_stress 5)
 set_tests_properties(Stress.Short PROPERTIES TIMEOUT 60)
+
+# Two ordinary programs, to be run in two containers: see the header of each.
+add_executable(talker containers/talker.cpp)
+target_link_libraries(talker PRIVATE rtbus::rtbus rtbus_warnings)
+add_executable(listener containers/listener.cpp)
+target_link_libraries(listener PRIVATE rtbus::rtbus rtbus_warnings)

@@ -1,0 +1,39 @@
+// Publishes a Pose 100 times a second until it is killed.
+//
+//   talker [interface address]
+//
+// The address is that of the network interface to send on; without it, 127.0.0.1.
+
+#include <chrono>
+#include <cstdint>
+#include <exception>
+#include <iostream>
+#include <thread>
+
+#include "pose.hpp"
+#include "rtbus/node.hpp"
+
+int main(int argc, char** argv) {
+  try {
+    rtbus::NodeOptions options;
+    if (argc > 1) {
+      options.interface_address = argv[1];
+    }
+    rtbus::Node node("talker", options);
+    rtbus::Publisher<Pose> publisher = node.advertise<Pose>(kTopic);
+    std::cout << "publishing on " << options.interface_address << '\n' << std::flush;
+
+    // Plays a sensor, which measures at a steady rate: without the sleep, the loop would publish
+    // as fast as it can, more than a listener can take. Sleeping until a set time, not for a set
+    // time, keeps the time publish() takes from slowing the rate.
+    auto next = std::chrono::steady_clock::now();
+    for (std::uint32_t sequence = 0;; ++sequence) {
+      publisher.publish(Pose{1.0, 2.0, sequence});
+      next += std::chrono::milliseconds{10};
+      std::this_thread::sleep_until(next);
+    }
+  } catch (const std::exception& error) {
+    std::cerr << "talker: " << error.what() << '\n';
+    return 1;
+  }
+}
