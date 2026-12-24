@@ -1,9 +1,13 @@
 include(FetchContent)
 
+# CMake 3.24 and later warn without this option, and earlier versions fail on it.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
+  set(extract_timestamp DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+endif()
 FetchContent_Declare(benchmark
   URL https://github.com/google/benchmark/archive/refs/tags/v1.9.1.tar.gz
   URL_HASH SHA256=32131c08ee31eeff2c8968d7e874f3cb648034377dfc32a4c377fa8796d84981
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  ${extract_timestamp}
 )
 set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
 set(BENCHMARK_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
