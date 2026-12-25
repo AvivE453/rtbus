@@ -280,7 +280,8 @@ on its topic, even when nobody in the Node watches that topic. The announcements
 both grow with the participants, so the work grew with their square. With 5,000 the thread could
 not keep up, and two of the three runs ended with 3% and 11% of the announcements not handled.
 
-**Now** the Node first checks whether anyone in it watches the topic. In a Node with a few topics
+**Now** the Node first checks whether anyone in it watches the topic. (Later runs of the same code
+with 5,000 gave up to 15%.) In a Node with a few topics
 of its own, that leaves out nearly all of the announcements. A Node that watches most of the
 topics on the network still pays the old price.
 
@@ -306,6 +307,9 @@ when the kernel received each announcement of the ten. Each case lasts 20 second
 The longest gap is 120 ms, well inside the 300 ms, and no Node took a live participant for dead.
 The machine had little else to do: the pace under heavy load from other programs was not measured.
 
-**Before the change above**, the same run with 5,000 participants had a Node silent for 12 seconds,
-and live participants were taken for dead 50 times. The thread sends its announcements only after
-it has emptied its socket, and at 100% busy the socket never emptied.
+**When a Node cannot keep up.** With the table walk still in place, 5,000 participants keep the
+thread 100% busy. The same run then had a Node silent for 12 seconds: the thread sent its
+announcements only after it had emptied its socket, and the socket never emptied. It now stops
+listening when its own announcements are due, and in that run the longest gap is 130 ms. Such a
+Node still loses announcements, though, and takes live participants for dead: 1,710 times in the
+20 seconds, over the ten Nodes. The change keeps it alive in the eyes of others, not well informed.

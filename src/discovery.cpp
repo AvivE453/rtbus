@@ -102,7 +102,7 @@ void Discovery::run() {
       return;
     }
     if ((waiting_for[0].revents & POLLIN) != 0) {
-      receive_announcements(Clock::now());
+      receive_announcements(next_tick);
     }
   }
 }
@@ -115,15 +115,18 @@ void Discovery::tick(Clock::time_point now) {
   }
 }
 
-void Discovery::receive_announcements(Clock::time_point now) {
+void Discovery::receive_announcements(Clock::time_point until) {
   bool heard_a_newcomer = false;
   {
     const std::lock_guard<std::mutex> lock(table_mutex_);
     // One byte over an announcement: a longer datagram, cut short here, still shows as too
     // long, and decode_announcement() rejects it.
     std::array<std::uint8_t, kAnnouncementWireSize + 1> datagram{};
-    while (const std::optional<std::size_t> size =
-               listener_.receive(datagram.data(), datagram.size())) {
+    for (Clock::time_point now = Clock::now(); now < until; now = Clock::now()) {
+      const std::optional<std::size_t> size = listener_.receive(datagram.data(), datagram.size());
+      if (!size) {
+        break;
+      }
       const std::optional<Announcement> announcement = decode_announcement(datagram.data(), *size);
       if (!announcement) {
         continue;

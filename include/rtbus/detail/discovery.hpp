@@ -72,7 +72,9 @@ class Discovery {
 
   void run();
   void tick(Clock::time_point now);
-  void receive_announcements(Clock::time_point now);
+  // Takes the announcements waiting on the socket, but only `until` then: they may come faster
+  // than they are handled, and this Node must still announce its own in time.
+  void receive_announcements(Clock::time_point until);
   // table_mutex_ must be held.
   void notify(std::uint64_t topic_id, const Announcement* heard);
   void send_all();

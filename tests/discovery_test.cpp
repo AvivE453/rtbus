@@ -239,6 +239,89 @@ TEST(DiscoveryTest, EveryWatcherOfATopicIsTold) {
   subscriber_side.unwatch(second_watch);
 }
 
+// Announcements of one publisher on kTopic, one every 200 us. It ends by itself after three
+// seconds, so a Discovery that cannot close during a flood fails its test instead of hanging it.
+class Flood {
+ public:
+  explicit Flood(const Endpoint& group)
+      : sending_([this, group] {
+          const UdpSocket sender = UdpSocket::multicast_sender(loopback);
+          std::array<std::uint8_t, kAnnouncementWireSize> bytes{};
+          encode(alive(1000), bytes.data());
+          const Clock::time_point start = Clock::now();
+          while (!stop_ && since(start) < milliseconds{3000}) {
+            static_cast<void>(sender.send_to(bytes.data(), bytes.size(), group));
+            std::this_thread::sleep_for(std::chrono::microseconds{200});
+          }
+        }) {}
+  ~Flood() {
+    stop_ = true;
+    sending_.join();
+  }
+  Flood(const Flood&) = delete;
+  Flood& operator=(const Flood&) = delete;
+
+ private:
+  std::atomic<bool> stop_{false};
+  std::thread sending_;
+};
+
+// A watcher that makes its Node handle announcements more slowly than a Flood sends them, so
+// the socket is never empty. It stands in for a slow machine or a very large network.
+Discovery::TopicCallback slow_watcher(std::atomic<int>& handled) {
+  return [&handled](const std::vector<Announcement>& /*alive*/, const Announcement* heard) {
+    if (heard != nullptr) {
+      ++handled;
+      std::this_thread::sleep_for(milliseconds{2});
+    }
+  };
+}
+
+void wait_until_behind(const std::atomic<int>& handled) {
+  while (handled < 10) {
+    std::this_thread::sleep_for(milliseconds{1});
+  }
+}
+
+// Otherwise a Node that cannot keep up falls silent, and everyone takes its publishers and
+// subscribers for dead.
+TEST(DiscoveryTest, GoesOnAnnouncingWhileAnnouncementsComeFasterThanItHandlesThem) {
+  std::atomic<int> handled{0};
+  Discovery discovery(fresh_group, loopback);
+  static_cast<void>(discovery.watch(kTopic, slow_watcher(handled)));
+  discovery.announce(alive(7, Role::kPublisher, 2));
+  const Flood flood(discovery.group());
+  wait_until_behind(handled);
+  const UdpSocket listener = UdpSocket::join(discovery.group(), loopback);
+
+  int announced = 0;
+  const Clock::time_point start = Clock::now();
+  while (announced < 3 && since(start) < kAnnouncementPeriod * 10) {
+    const std::optional<Announcement> heard = receive_announcement(listener);
+    if (heard && heard->id == 7) {
+      ++announced;
+    }
+  }
+
+  EXPECT_EQ(announced, 3);
+}
+
+TEST(DiscoveryTest, ClosesWhileAnnouncementsComeFasterThanItHandlesThem) {
+  std::atomic<int> handled{0};
+  // In an optional, so the test chooses the moment it is destroyed: reset().
+  std::optional<Discovery> discovery;
+  discovery.emplace(fresh_group, loopback);
+  static_cast<void>(discovery->watch(kTopic, slow_watcher(handled)));
+  const Flood flood(discovery->group());
+  wait_until_behind(handled);
+
+  const Clock::time_point closing = Clock::now();
+  discovery.reset();
+
+  // At the next tick at the latest; the rest is room for a loaded machine.
+  EXPECT_LT(since(closing), kAnnouncementPeriod * 5);
+}
+
 // A subscriber created after its publisher was discovered must not wait for the next
 // announcement to learn of it.
 TEST(DiscoveryTest, WatchTellsAtOnceWhoIsAlreadyKnown) {
