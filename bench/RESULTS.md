@@ -1,9 +1,12 @@
-# Latency results (phase 2)
+# Benchmark results
 
-rtbus against a Unix domain stream socket, between two processes on one machine. These are
-the shared-memory transport's numbers, measured in phase 2, before discovery and the UDP
-transport were added: a Node now also runs a discovery thread, and every publish checks whether
-to send over UDP. They have not been measured again since, and the UDP transport not at all.
+Two sets of measurements: the latency of the shared-memory transport (phase 2), which comes
+first, and the [share of messages that arrive over UDP](#udp-delivery-phase-3) (phase 3).
+
+The latency is rtbus against a Unix domain stream socket, between two processes on one machine.
+It was measured in phase 2, before discovery and the UDP transport were added: a Node now also
+runs a discovery thread, and every publish checks whether to send over UDP. It has not been
+measured again since, and the latency over UDP not at all.
 
 ## What is measured
 
@@ -153,3 +156,64 @@ The sleeping cases move a lot between runs on this laptop, because the idle-stat
 decisions depend on everything else the machine is doing. A shorter trial run (500 samples)
 measured the socket at 96 µs p50 at 64 B and a sleeping rtbus at 24 µs, against 13.9 and
 17.0 µs in run A. The busy-poll p50 was 0.4 µs in every run.
+
+## UDP delivery (phase 3)
+
+What share of the messages arrives when the network loses packets, by message size. Measured on
+2026-12-25, on the machine above.
+
+```bash
+./bench/delivery.sh
+```
+
+- **The network** is the loopback interface of a private network namespace, where `tc netem`
+  drops each packet with the given probability.
+- **The formula.** A message of n fragments arrives only if all of them do: (1 - p)^n.
+- **The load.** 300 to 5,000 messages per case, from 1,000 a second for the small ones to 30 a
+  second for 1 MB. The callback only counts them.
+
+Each cell is the share delivered, with the formula's in brackets:
+
+| size | fragments | 0% loss | 0.1% loss | 1% loss | 5% loss |
+|---|---:|---:|---:|---:|---:|
+| 64 B | 1 | 100% | 99.9% (99.9%) | 99.0% (99.0%) | 95.4% (95.0%) |
+| 4 KB | 3 | 100% | 99.7% (99.7%) | 97.0% (97.0%) | 85.7% (85.7%) |
+| 16 KB | 12 | 100% | 98.9% (98.8%) | 88.6% (88.6%) | 54.3% (54.0%) |
+| 64 KB | 47 | 100% | 94.8% (95.4%) | 63.2% (62.4%) | 8.0% (9.0%) |
+| 256 KB | 185 | 100% | 83.2% (83.1%) | 17.8% (15.6%) | 0.0% (0.0%) |
+| 1 MB | 737 | 99.0% | 48.3% (47.8%) | 0.3% (0.1%) | 0.0% (0.0%) |
+
+The formula holds. Large messages need a network that loses almost nothing, or a mode that
+sends lost fragments again, which is planned for phase 4.
+
+### The receive buffer
+
+At 0% loss the network drops nothing, and yet 1% of the 1 MB messages is missing. The kernel's
+count of datagrams that found the socket's receive buffer full (`RcvbufErrors`) explains it: a
+message is sent in one burst, and if the receiving thread is late, the buffer overflows. The
+share delivered with 0% loss, in three runs of each size of buffer:
+
+| buffer | 256 KB | 1 MB |
+|---|---:|---:|
+| 208 KB: the default, which rtbus used before this measurement | 98.2 to 99.2% | 93.7 to 98.7% |
+| 416 KB: the most Linux allows with the default `rmem_max` | 100% | 98.0 to 99.7% |
+| 4 MB: what rtbus asks for | 100% | 100% |
+
+So rtbus now asks for 4 MB, and gets it where `net.core.rmem_max` is at least 2 MB. This table
+comes from a copy of the program that sets the buffer itself, run in a container allowed to
+pass the limit (`SO_RCVBUFFORCE`).
+
+### Slow callbacks
+
+The callback runs on the thread that empties the buffer. 1 MB messages, one every 33 ms, at 0%
+loss, with a callback that sleeps. One run of each, 180 messages; the age is the median time
+from sending a message to the start of its callback:
+
+| the callback takes | 208 KB buffer | 4 MB buffer |
+|---|---:|---:|
+| 20 ms, every message | 98%, 16 ms old | 100%, 17 ms old |
+| 60 ms, once in 30 messages | 94%, 18 ms old | 100%, 17 ms old |
+| 40 ms, every message | 49%, 17 ms old | 69%, 67 ms old |
+
+A larger buffer absorbs a callback that is slow now and then. It cannot help one that is always
+slower than the messages come, and there it makes the messages older.

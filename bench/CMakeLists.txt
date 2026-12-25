@@ -21,3 +21,7 @@ target_link_libraries(rtbus_latency PRIVATE rtbus::rtbus rtbus_warnings)
 # The cost of each step on the publish path, one thread, no wake-ups.
 add_executable(rtbus_micro micro.cpp)
 target_link_libraries(rtbus_micro PRIVATE rtbus::rtbus rtbus_warnings benchmark::benchmark_main)
+
+# What share of the messages sent over UDP arrives: run it through delivery.sh.
+add_executable(rtbus_delivery delivery.cpp)
+target_link_libraries(rtbus_delivery PRIVATE rtbus::rtbus rtbus_warnings)
