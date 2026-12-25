@@ -256,11 +256,12 @@ instruction, and by the numbers above it would take only about a fifth more off 
 
 ## Discovery load (phase 3)
 
-How busy a Node's discovery thread is, by how many publishers and subscribers (participants)
-there are on the network. Measured on 2026-12-25, on the machine above.
+How busy a Node's discovery thread is, and how steadily it announces, by how many publishers
+and subscribers (participants) there are on the network. Measured on 2026-12-25, on the machine
+above.
 
 ```bash
-./build/release/bench/rtbus_discovery
+./build/release/bench/rtbus_discovery load
 ```
 
 - **The setup.** One real Node with five participants, and a sender that plays all the others,
@@ -282,3 +283,29 @@ not keep up, and two of the three runs ended with 3% and 11% of the announcement
 **Now** the Node first checks whether anyone in it watches the topic. In a Node with a few topics
 of its own, that leaves out nearly all of the announcements. A Node that watches most of the
 topics on the network still pays the old price.
+
+### The pace of the announcements
+
+A Node announces its participants every 100 ms, and whoever hears nothing from one for 300 ms
+takes it for dead. So how far apart are a Node's announcements really?
+
+```bash
+./build/release/bench/rtbus_discovery pace
+```
+
+Ten real Nodes run in one process, and the sender plays the rest. An observer in the group notes
+when the kernel received each announcement of the ten. Each case lasts 20 seconds and gives about
+2,000 gaps. The lowest and highest of two runs, in ms:
+
+| participants | p50 | p99 | p99.9 | max |
+|---|---:|---:|---:|---:|
+| 100 | 100.6 to 100.7 | 101.4 | 101.6 to 109.8 | 101.6 to 110.5 |
+| 1,000 | 100.0 | 100.5 | 100.9 to 101.1 | 100.9 to 103.0 |
+| 5,000 | 100.0 | 100.1 to 101.0 | 101.8 to 113.3 | 102.7 to 120.1 |
+
+The longest gap is 120 ms, well inside the 300 ms, and no Node took a live participant for dead.
+The machine had little else to do: the pace under heavy load from other programs was not measured.
+
+**Before the change above**, the same run with 5,000 participants had a Node silent for 12 seconds,
+and live participants were taken for dead 50 times. The thread sends its announcements only after
+it has emptied its socket, and at 100% busy the socket never emptied.
