@@ -3,6 +3,7 @@
 //
 //   rtbus_discovery load   how busy one Node's discovery thread is
 //   rtbus_discovery pace   how far apart a Node's announcements really are
+//   rtbus_discovery join   how soon a new Node knows everyone, when they all answer it at once
 //
 // Every Node has five participants. A few Nodes are real, each a Discovery with its thread. A
 // sender plays all the others: it announces them once a period, each Node at its own moment.
@@ -27,6 +28,7 @@
 #include <exception>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -51,11 +53,14 @@ std::uint64_t topic_of(int participant) {
                                                                : participant / 2);
 }
 
-Announcement alive(int participant) {
+// In `join`, everyone but the new Node is on one topic, so asking who is on it counts them all.
+constexpr std::uint64_t kEveryonesTopic = 1'000'000;
+
+Announcement alive(int participant, std::uint64_t topic) {
   Announcement announcement;
   announcement.role = participant % 2 == 0 ? Role::kPublisher : Role::kSubscriber;
   announcement.id = static_cast<std::uint64_t>(participant) + 1;
-  announcement.topic_id = topic_of(participant);
+  announcement.topic_id = topic;
   announcement.type_fingerprint = 1;
   announcement.shm_domain = 1;
   announcement.lease_ms = static_cast<std::uint32_t>(kAnnouncementLease.count());
@@ -75,19 +80,26 @@ std::chrono::nanoseconds discovery_cpu_time() {
   return cpu_time(CLOCK_PROCESS_CPUTIME_ID) - cpu_time(CLOCK_THREAD_CPUTIME_ID);
 }
 
+Announcement alive(int participant) { return alive(participant, topic_of(participant)); }
+
+void send(const UdpSocket& sender, const Endpoint& group, const Announcement& announcement) {
+  std::array<std::uint8_t, kAnnouncementWireSize> bytes{};
+  encode(announcement, bytes.data());
+  static_cast<void>(sender.send_to(bytes.data(), bytes.size(), group));
+}
+
 // Announces every participant but those of the first `real_nodes` Nodes, `rounds` times, a
-// period apart.
+// period apart. All on `topic`, or if none is given each on its own topic_of().
 void play_the_other_nodes(const UdpSocket& sender, const Endpoint& group, int real_nodes,
-                          int participants, int rounds) {
+                          int participants, int rounds,
+                          std::optional<std::uint64_t> topic = std::nullopt) {
   const int nodes = participants / kPerNode - real_nodes;
   const auto between_nodes = std::chrono::nanoseconds{kAnnouncementPeriod} / nodes;
   Clock::time_point next = Clock::now();
   for (int i = 0; i < rounds * nodes; ++i) {
     const int first = (real_nodes + i % nodes) * kPerNode;
     for (int participant = first; participant < first + kPerNode; ++participant) {
-      std::array<std::uint8_t, kAnnouncementWireSize> bytes{};
-      encode(alive(participant), bytes.data());
-      static_cast<void>(sender.send_to(bytes.data(), bytes.size(), group));
+      send(sender, group, alive(participant, topic.value_or(topic_of(participant))));
     }
     next += between_nodes;
     std::this_thread::sleep_until(next);
@@ -244,6 +256,130 @@ void measure_pace(int participants) {
   std::fflush(stdout);
 }
 
+// Answers a newcomer as the Nodes with participants [first, last) would: with all of them, at
+// once, whenever it hears one it does not know.
+class Answering {
+ public:
+  Answering(const Endpoint& group, int first, int last)
+      : newcomer_(observe(group, 1)), thread_([this, group, first, last] {
+          const UdpSocket sender = UdpSocket::multicast_sender(loopback);
+          std::set<std::uint64_t> known;
+          pollfd entry{newcomer_.fd(), POLLIN, 0};
+          while (!stop_) {
+            ::poll(&entry, 1, /*timeout_ms=*/10);
+            bool someone_new = false;
+            while (const std::optional<Heard> heard = next_heard(newcomer_)) {
+              someone_new = known.insert(heard->id).second || someone_new;
+            }
+            for (int participant = first; someone_new && participant < last; ++participant) {
+              send(sender, group, alive(participant, kEveryonesTopic));
+            }
+            answers_ += someone_new ? 1 : 0;
+          }
+        }) {}
+  ~Answering() {
+    stop_ = true;
+    thread_.join();
+  }
+  Answering(const Answering&) = delete;
+  Answering& operator=(const Answering&) = delete;
+
+  [[nodiscard]] int answers() const { return answers_; }
+
+ private:
+  UdpSocket newcomer_;
+  std::atomic<bool> stop_{false};
+  std::atomic<int> answers_{0};
+  std::thread thread_;
+};
+
+// How many of the others the Node knows right now.
+std::size_t others_known(Discovery& discovery) {
+  std::size_t known = 0;
+  discovery.unwatch(discovery.watch(
+      kEveryonesTopic,
+      [&](const std::vector<Announcement>& alive, const Announcement*) { known = alive.size(); }));
+  return known;
+}
+
+struct Joining {
+  double known_from_answers;  // the share of the others
+  double answers;             // rounds of answers from each Node
+  double everyone_known_ms;
+};
+
+// One Node joins `participants` - 5 others. Without `periodic`, nobody announces but in answer.
+Joining join(int participants, bool periodic) {
+  // A port the kernel found free, so the others can be there before the newcomer.
+  const Endpoint group{kDiscoveryAddress,
+                       UdpSocket::join({kDiscoveryAddress, 0}, loopback).local_endpoint().port};
+  const int others = participants - kPerNode;
+
+  // Four threads: one alone could not send as fast as answers from many machines arrive.
+  constexpr int kThreads = 4;
+  const int share = participants / kPerNode / kThreads * kPerNode;
+  std::vector<std::unique_ptr<Answering>> answering;
+  answering.reserve(kThreads);
+  for (int i = 0; i < kThreads; ++i) {
+    answering.push_back(std::make_unique<Answering>(
+        group, std::max(i * share, kPerNode), i == kThreads - 1 ? participants : (i + 1) * share));
+  }
+  std::thread announcing([&] {
+    if (periodic) {
+      play_the_other_nodes(UdpSocket::multicast_sender(loopback), group, 1, participants, 4,
+                           kEveryonesTopic);
+    }
+  });
+  std::this_thread::sleep_for(kAnnouncementPeriod);
+
+  Joining joining{};
+  const Clock::time_point start = Clock::now();
+  Discovery newcomer(group, loopback);
+  for (int own = 0; own < kPerNode; ++own) {
+    static_cast<void>(newcomer.watch(topic_of(own),
+                                     [](const std::vector<Announcement>&, const Announcement*) {}));
+    newcomer.announce(alive(own));
+  }
+  std::size_t known = 0;
+  while (known < static_cast<std::size_t>(others) &&
+         Clock::now() - start < (periodic ? 3 : 1) * kAnnouncementPeriod) {
+    std::this_thread::sleep_for(std::chrono::microseconds{500});
+    known = others_known(newcomer);
+  }
+  joining.everyone_known_ms =
+      std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+  joining.known_from_answers = static_cast<double>(known) / others;
+  announcing.join();
+  for (const auto& some : answering) {
+    joining.answers += static_cast<double>(some->answers()) / kThreads;
+  }
+  return joining;
+}
+
+void measure_join(int participants) {
+  constexpr int kTimesAnswersOnly = 50;
+  constexpr int kTimes = 30;
+  std::vector<double> known;
+  double answers = 0;
+  for (int i = 0; i < kTimesAnswersOnly; ++i) {
+    const Joining joining = join(participants, /*periodic=*/false);
+    known.push_back(joining.known_from_answers);
+    answers += joining.answers / kTimesAnswersOnly;
+  }
+  std::vector<double> took_ms;
+  took_ms.reserve(kTimes);
+  for (int i = 0; i < kTimes; ++i) {
+    took_ms.push_back(join(participants, /*periodic=*/true).everyone_known_ms);
+  }
+  const auto missed_some =
+      std::count_if(known.begin(), known.end(), [](double share) { return share < 1; });
+  std::sort(known.begin(), known.end());
+  std::sort(took_ms.begin(), took_ms.end());
+  std::printf("%12d %8.1f %8td of %d %11.1f%% %14.1f %8.1f\n", participants, answers, missed_some,
+              kTimesAnswersOnly, 100 * known.front(), percentile(took_ms, 0.5), took_ms.back());
+  std::fflush(stdout);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -260,8 +396,14 @@ int main(int argc, char** argv) {
       for (const int participants : {100, 1000, 5000}) {
         measure_pace(participants);
       }
+    } else if (what == "join") {
+      std::printf("%12s %8s %14s %12s %14s %8s\n", "participants", "answers", "missed some",
+                  "known min", "all in ms p50", "max");
+      for (const int participants : {100, 1000, 5000}) {
+        measure_join(participants);
+      }
     } else {
-      std::fprintf(stderr, "usage: rtbus_discovery load|pace\n");
+      std::fprintf(stderr, "usage: rtbus_discovery load|pace|join\n");
       return 2;
     }
   } catch (const std::exception& error) {

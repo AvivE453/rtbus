@@ -313,3 +313,34 @@ announcements only after it had emptied its socket, and the socket never emptied
 listening when its own announcements are due, and in that run the longest gap is 130 ms. Such a
 Node still loses announcements, though, and takes live participants for dead: 1,710 times in the
 20 seconds, over the ten Nodes. The change keeps it alive in the eyes of others, not well informed.
+
+### A new Node joins
+
+Whoever hears a participant it does not know answers at once with all of its own, so a new Node
+is hit by everyone's announcements together. Does it hear them all, and how soon?
+
+```bash
+./build/release/bench/rtbus_discovery join
+```
+
+The new Node is real, and four threads answer in place of all the others. Two cases:
+
+- **Answers only**, 50 joins: nobody announces but in answer, which shows what the answers alone
+  bring.
+- **As in real life**, 30 joins: everyone also announces every 100 ms.
+
+| participants | joins that missed some answers | least known from answers | everyone known, p50 | max |
+|---|---:|---:|---:|---:|
+| 100 | 0 of 50 | 100% | 0.8 ms | 1.7 ms |
+| 1,000 | 3 of 50 | 57% | 2.1 ms | 99 ms |
+| 5,000 | 12 of 50 | 75% | 7.5 ms | 99 ms |
+
+Most joins know everyone within a few milliseconds. In the others the new Node's thread woke up
+late and its receive buffer filled: in a separate check of 60 joins, the kernel counted dropped
+datagrams (`RcvbufErrors`) in both that missed some. What was lost comes with the next period, so everyone is known within
+about 100 ms, as it would be with no answers at all. A second run gave 2 and 15 joins that missed
+some, and at most 104 ms. This host allows a buffer of 416 KB; rtbus asks for
+4 MB.
+
+The answers here come almost together. Nineteen real Nodes (95 participants) in place of the
+threads took 3.1 ms at p50 and 3.9 ms at most.
