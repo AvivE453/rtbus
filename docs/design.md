@@ -159,6 +159,20 @@ that thread reports.
   fragment does: if each datagram is lost with probability p, a message of n fragments arrives
   with probability (1 - p)^n. Large messages over a lossy network need a reliable mode, which
   does not exist yet.
+- **UDP receive buffer:** datagrams wait in a kernel buffer until the subscriber's thread reads
+  them, and those that find it full are lost, even on a perfect network. rtbus asks for 4 MB,
+  room for a whole 1 MB message, but Linux allows a program twice `net.core.rmem_max`, which is
+  416 KB with the usual default. To receive messages of more than about 256 KB, raise it on the
+  receiving host:
+
+  ```bash
+  echo "net.core.rmem_max=2097152" | sudo tee /etc/sysctl.d/60-rtbus.conf
+  sudo sysctl --system
+  ```
+- **Slow callbacks over UDP:** the callback runs on the thread that reads the datagrams, so
+  while it runs they wait. One that always takes longer than the time between messages fills
+  the buffer: messages are lost, and those delivered are old. Keep it short, and hand long work
+  to another thread.
 - **UDP network speed:** every datagram is a system call on a kernel socket. The transport is
   aimed at robot and vehicle networks, not at the rates that need kernel bypass.
 - **UDP topic addresses:** two topics can hash to the same group; among 100 topics, the chance
@@ -222,6 +236,6 @@ include/rtbus/detail/   the internals of both transports and of discovery
 src/                    library sources
 tests/                  GoogleTest suites and the stress test
 tests/containers/       two programs that talk over UDP, and run.sh, which runs them in two containers
-bench/                  latency harness, microbenchmarks and results
+bench/                  latency harness, UDP delivery, microbenchmarks and results
 docs/                   this file
 ```

@@ -27,7 +27,8 @@ class UdpSocket {
   // that arrive on that interface: IP_MULTICAST_ALL is left on, so Linux also delivers the
   // group's datagrams from any other interface where some socket on this host joined it. Any
   // number of sockets, in any processes, can join the same group and port, and each receives
-  // its own copy.
+  // its own copy. The socket has room for a burst of datagrams: 4 MB, or as much as the
+  // net.core.rmem_max setting of this host allows.
   [[nodiscard]] static UdpSocket join(const Endpoint& group, const std::string& interface_address);
 
   // Sends multicast out of the network interface whose address is `interface_address`.

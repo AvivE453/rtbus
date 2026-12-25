@@ -11,6 +11,11 @@
 namespace rtbus::detail {
 namespace {
 
+// A message of many fragments arrives in one burst, and those that find the receive buffer full
+// are lost. Linux doubles the size asked for, to allow for its own bookkeeping, and 4 MB holds a
+// 1 MB message with room to spare. It is a limit, not memory set aside.
+constexpr int kReceiveBufferRequest = 2 * 1024 * 1024;
+
 [[noreturn]] void throw_errno(const std::string& what) {
   throw std::system_error(errno, std::generic_category(), what);
 }
@@ -59,6 +64,11 @@ UdpSocket UdpSocket::join(const Endpoint& group, const std::string& interface_ad
   const int reuse = 1;
   if (::setsockopt(fd.get(), SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) != 0) {
     throw_errno("setsockopt(SO_REUSEADDR)");
+  }
+  // Asking for more than net.core.rmem_max is no error: Linux gives as much as it allows.
+  if (::setsockopt(fd.get(), SOL_SOCKET, SO_RCVBUF, &kReceiveBufferRequest,
+                   sizeof(kReceiveBufferRequest)) != 0) {
+    throw_errno("setsockopt(SO_RCVBUF)");
   }
   // Bound to the group's address, not to any address, the socket receives only this group's
   // datagrams for the port, even if other groups on the same port are joined on this host.

@@ -2,8 +2,11 @@
 
 #include <gtest/gtest.h>
 #include <poll.h>
+#include <sys/socket.h>
 
+#include <algorithm>
 #include <array>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 
@@ -54,6 +57,19 @@ TEST(UdpSocketTest, DatagramsKeepTheirBoundaries) {
 
   EXPECT_EQ(receive_text(receiver), "ab");
   EXPECT_EQ(receive_text(receiver), "cde");
+}
+
+// Linux cuts the size asked for, 2 MB, to rmem_max, and doubles it.
+TEST(UdpSocketTest, AGroupSocketHasAsMuchRoomForDatagramsAsTheHostAllows) {
+  int most_allowed = 0;
+  ASSERT_TRUE(std::ifstream("/proc/sys/net/core/rmem_max") >> most_allowed);
+  const auto socket = UdpSocket::join({"239.255.0.1", 0}, "127.0.0.1");
+
+  int size = 0;
+  socklen_t length = sizeof(size);
+  ASSERT_EQ(::getsockopt(socket.fd(), SOL_SOCKET, SO_RCVBUF, &size, &length), 0);
+
+  EXPECT_EQ(size, 2 * std::min(most_allowed, 2 * 1024 * 1024));
 }
 
 TEST(UdpSocketTest, ReceiveReturnsNothingWhenNoDatagramWaits) {
