@@ -25,3 +25,7 @@ target_link_libraries(rtbus_micro PRIVATE rtbus::rtbus rtbus_warnings benchmark:
 # What share of the messages sent over UDP arrives: run it through delivery.sh.
 add_executable(rtbus_delivery delivery.cpp)
 target_link_libraries(rtbus_delivery PRIVATE rtbus::rtbus rtbus_warnings)
+
+# How busy a Node's discovery thread is with many publishers and subscribers around.
+add_executable(rtbus_discovery discovery.cpp)
+target_link_libraries(rtbus_discovery PRIVATE rtbus::rtbus rtbus_warnings)

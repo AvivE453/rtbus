@@ -145,9 +145,17 @@ void Discovery::receive_announcements(Clock::time_point now) {
 }
 
 void Discovery::notify(std::uint64_t topic_id, const Announcement* heard) {
+  const auto watches_topic = [topic_id](const Watcher& watcher) {
+    return watcher.topic_id == topic_id;
+  };
+  // Most announcements are on topics this Node has no part in, and alive_on() goes through
+  // every participant on the network.
+  if (std::none_of(watchers_.begin(), watchers_.end(), watches_topic)) {
+    return;
+  }
   const std::vector<Announcement> alive = table_.alive_on(topic_id);
   for (const Watcher& watcher : watchers_) {
-    if (watcher.topic_id == topic_id) {
+    if (watches_topic(watcher)) {
       watcher.callback(alive, heard);
     }
   }

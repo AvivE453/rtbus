@@ -222,6 +222,23 @@ TEST(DiscoveryTest, AWatcherIsToldOnlyOfItsOwnTopic) {
   subscriber_side.unwatch(watch_2);
 }
 
+// A Node may well have both a publisher and a subscriber on one topic, or two subscribers.
+TEST(DiscoveryTest, EveryWatcherOfATopicIsTold) {
+  WatchedTopic first;
+  WatchedTopic second;
+  Discovery subscriber_side(fresh_group, loopback);
+  const std::uint64_t first_watch = subscriber_side.watch(kTopic, first.callback());
+  const std::uint64_t second_watch = subscriber_side.watch(kTopic, second.callback());
+  Discovery publisher_side(subscriber_side.group(), loopback);
+
+  publisher_side.announce(alive(7));
+
+  first.wait_until_alive({7});
+  second.wait_until_alive({7});
+  subscriber_side.unwatch(first_watch);
+  subscriber_side.unwatch(second_watch);
+}
+
 // A subscriber created after its publisher was discovered must not wait for the next
 // announcement to learn of it.
 TEST(DiscoveryTest, WatchTellsAtOnceWhoIsAlreadyKnown) {

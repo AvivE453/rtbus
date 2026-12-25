@@ -1,8 +1,9 @@
 # Benchmark results
 
-Three sets of measurements: the latency of the shared-memory transport (phase 2), which comes
-first, the [share of messages that arrive over UDP](#udp-delivery-phase-3) and the
-[cost of the UDP checksum](#udp-checksum-phase-3) (phase 3).
+Four sets of measurements: the latency of the shared-memory transport (phase 2), which comes
+first, and from phase 3 the [share of messages that arrive over UDP](#udp-delivery-phase-3),
+the [cost of the UDP checksum](#udp-checksum-phase-3) and the
+[load of discovery](#discovery-load-phase-3).
 
 The latency is rtbus against a Unix domain stream socket, between two processes on one machine.
 It was measured in phase 2, before discovery and the UDP transport were added: a Node now also
@@ -252,3 +253,32 @@ another rate.
 CRC-32C, which this CPU has an instruction for, took 0.13 to 0.18 ms for 1 MB in a trial. It was
 not chosen: it is a different checksum, it needs a second implementation for CPUs without the
 instruction, and by the numbers above it would take only about a fifth more off a publish.
+
+## Discovery load (phase 3)
+
+How busy a Node's discovery thread is, by how many publishers and subscribers (participants)
+there are on the network. Measured on 2026-12-25, on the machine above.
+
+```bash
+./build/release/bench/rtbus_discovery
+```
+
+- **The setup.** One real Node with five participants, and a sender that plays all the others,
+  five to a Node. Every participant announces itself every 100 ms, and every topic has two.
+- **Busy** is the CPU time of the discovery thread out of the time that passed: the median of
+  three runs of 2 seconds. The kernel's work to deliver a datagram on loopback falls on the
+  sender, so it is not counted.
+
+| participants | 10 | 100 | 1,000 | 5,000 |
+|---|---:|---:|---:|---:|
+| busy, before | 0.2% | 1.3% | 9.5% | 100% |
+| busy, now | 0.2% | 1.1% | 4.7% | 11.4% |
+
+**Before**, every announcement went through the whole table of participants to list who is alive
+on its topic, even when nobody in the Node watches that topic. The announcements and the table
+both grow with the participants, so the work grew with their square. With 5,000 the thread could
+not keep up, and two of the three runs ended with 3% and 11% of the announcements not handled.
+
+**Now** the Node first checks whether anyone in it watches the topic. In a Node with a few topics
+of its own, that leaves out nearly all of the announcements. A Node that watches most of the
+topics on the network still pays the old price.
