@@ -11,4 +11,7 @@ RUN cmake -S /rtbus -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release \
  && cmake --build /build --target talker listener
 
 FROM ubuntu:22.04
+# tc, with which run.sh makes the network lose packets.
+RUN apt-get update && apt-get install -y --no-install-recommends iproute2 \
+ && rm -rf /var/lib/apt/lists/*
 COPY --from=build /build/tests/talker /build/tests/listener /usr/local/bin/
