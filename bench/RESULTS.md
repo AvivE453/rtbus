@@ -1,7 +1,8 @@
 # Benchmark results
 
-Two sets of measurements: the latency of the shared-memory transport (phase 2), which comes
-first, and the [share of messages that arrive over UDP](#udp-delivery-phase-3) (phase 3).
+Three sets of measurements: the latency of the shared-memory transport (phase 2), which comes
+first, the [share of messages that arrive over UDP](#udp-delivery-phase-3) and the
+[cost of the UDP checksum](#udp-checksum-phase-3) (phase 3).
 
 The latency is rtbus against a Unix domain stream socket, between two processes on one machine.
 It was measured in phase 2, before discovery and the UDP transport were added: a Node now also
@@ -217,3 +218,37 @@ from sending a message to the start of its callback:
 
 A larger buffer absorbs a callback that is slow now and then. It cannot help one that is always
 slower than the messages come, and there it makes the messages older.
+
+## UDP checksum (phase 3)
+
+Does the network limit the rate of a UDP publisher, or the CRC-32 of each message? Measured on
+2026-12-25, on the machine above. The numbers are the median of 5 repetitions.
+
+```bash
+./build/release/bench/rtbus_micro --benchmark_filter='checksum|udp_publish' \
+  --benchmark_repetitions=5 --benchmark_report_aggregates_only=true
+```
+
+`publish` is a whole publish in one thread, checksum included, on the loopback interface to a
+group that nobody has joined. No network card or driver takes part, so a real network may give
+another rate.
+
+| | 64 B | 4 KB | 64 KB | 1 MB |
+|---|---:|---:|---:|---:|
+| CRC-32, one byte at a time (before) | 140 ns | 10.8 µs | 173 µs | 2.77 ms |
+| `publish` with it | 2.0 µs | 16.6 µs | 264 µs | 4.29 ms |
+| CRC-32, eight bytes at a time (now) | 27 ns | 2.2 µs | 36 µs | 0.57 ms |
+| `publish` with it | 2.1 µs | 8.5 µs | 141 µs | 2.12 ms |
+
+- **Before**, the checksum was about 65% of a publish from 4 KB up, and held a publisher of 1 MB
+  messages to 2.0 Gbit/s. It did one table lookup per byte, each waiting for the one before.
+- **Now** it is about a quarter, and the same publisher reaches 4.0 Gbit/s. The rest is mostly sending
+  the fragments, one system call each.
+- **Latency.** The publisher computes the checksum before it sends the first fragment, and the
+  subscriber after the last one arrives, so a 1 MB message used to wait 5.5 ms for the two. Now
+  it waits 1.1 ms.
+- **On the wire** nothing changed: it is the same CRC-32.
+
+CRC-32C, which this CPU has an instruction for, took 0.13 to 0.18 ms for 1 MB in a trial. It was
+not chosen: it is a different checksum, it needs a second implementation for CPUs without the
+instruction, and by the numbers above it would take only about a fifth more off a publish.
