@@ -92,12 +92,13 @@ hands out connections.
   numbers of one publisher at a time and starts over at each jump, the messages missed in
   between would be counted nowhere. While a publisher lives in its own domain, it takes none
   over UDP: the callback would get two streams, interleaved.
-- **Newcomers are answered at once.** A participant announces itself as soon as it is created,
-  and a Node that hears one it does not know sends its own announcements at once, not at its
-  next period. A new subscriber and an existing publisher learn of each other within a network
+- **Newcomers are answered without waiting for the next period.** A participant announces itself
+  as soon as it is created, and a Node that hears one it does not know answers with all of its
+  own. A new subscriber and an existing publisher usually learn of each other within a network
   round trip, not up to 100 ms later. Messages published before then do not reach the newcomer.
-  A Node answers at most once in 10 ms, and newcomers in between share an answer: when many
-  Nodes start together, answering each one would keep them all busy with answers.
+  A Node that has just announced or answered waits up to 10 ms, and newcomers in between share
+  one answer: when many Nodes start together, answering each one would keep them all busy with
+  answers.
 - **Announcing comes before listening.** A Node may hear announcements faster than it handles
   them. It stops listening when its own are due, sends them, and then goes on: otherwise it
   would fall silent, and everyone would take its publishers and subscribers for dead.
@@ -181,8 +182,9 @@ that thread reports.
 - **UDP network speed:** every datagram is a system call on a kernel socket. The transport is
   aimed at robot and vehicle networks, not at the rates that need kernel bypass.
 - **UDP topic addresses:** two topics can hash to the same group; among 100 topics, the chance
-  that some pair does is about 2%. Every datagram carries its topic's id, so a subscriber drops
-  the other topic's datagrams. The cost is traffic, not wrong messages.
+  that some pair does is about 2%. Their ports nearly always differ, and then the kernel drops
+  the other topic's datagrams. If the ports are the same too, the subscriber drops them, since
+  every datagram carries its topic's id. The cost is traffic, not wrong messages.
 - **UDP and several network interfaces:** a socket that joins a group through one interface also
   receives that group's datagrams arriving on any other interface some process on the host
   joined it on, since Linux leaves `IP_MULTICAST_ALL` on. Two Nodes on one host with different
@@ -199,11 +201,18 @@ that thread reports.
 - **No security:** messages are neither authenticated nor encrypted. Anyone on the network can
   read them or send forged ones. rtbus is meant for a closed network, such as the one inside a
   robot.
+- **Number of participants:** every Node hears every announcement on the network. With 1,000
+  publishers and subscribers its discovery thread is about 5% busy, and with 5,000 between 11 and
+  15%; more were not measured. A Node that itself takes part in most of the topics pays more,
+  since each announcement on a topic of its own makes it go through all the participants it
+  knows. One that cannot keep up still announces itself on time, but loses announcements of
+  others and can take live ones for dead.
 - **Threads:** a `Node` has one discovery thread, and each subscriber has two, one for shared
-  memory and one for UDP. A publisher has none: it sends on the caller's thread. Idle, a
-  thread sleeps in the kernel and uses no CPU, except the shared-memory thread of a
-  busy-polling subscriber, which spins while it is connected to its publisher. A process with
-  hundreds of busy subscribers has not been measured.
+  memory and one for UDP. A publisher has none: it sends on the caller's thread. An idle thread
+  sleeps in the kernel and wakes only for short checks: discovery and a connected shared-memory
+  thread every 100 ms, and one still looking for a publisher every 10 ms. The exception is the
+  shared-memory thread of a busy-polling subscriber, which spins while it is connected. A process
+  with hundreds of busy subscribers has not been measured.
 
 ## Build presets
 
@@ -231,6 +240,17 @@ are turned off, and under `tsan`: its runtime starts a thread in every child, an
 refuses a new user namespace to a process with more than one thread. ThreadSanitizer cannot
 see across processes anyway; the threads inside one process are covered by the other tests.
 
+Two containers test the same thing with nothing simulated but the packet loss:
+
+```bash
+./tests/containers/run.sh    # needs Docker with buildx
+```
+
+One container publishes small poses and 14 KB frames, and the other receives them. The script
+fails unless the messages arrive over UDP, and then, with 5% of the packets lost (`tc netem`),
+unless `lost()` is exactly the number of messages missing and no frame arrives damaged. CI does
+not run it.
+
 How to reproduce the benchmarks is in [bench/RESULTS.md](../bench/RESULTS.md).
 
 ## Project layout
@@ -241,6 +261,6 @@ include/rtbus/detail/   the internals of both transports and of discovery
 src/                    library sources
 tests/                  GoogleTest suites and the stress test
 tests/containers/       two programs that talk over UDP, and run.sh, which runs them in two containers
-bench/                  latency harness, UDP delivery, microbenchmarks and results
+bench/                  benchmarks of latency, UDP delivery and discovery, and their results
 docs/                   this file
 ```

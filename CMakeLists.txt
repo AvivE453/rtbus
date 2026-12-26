@@ -50,7 +50,7 @@ endif()
 
 # Numbers from an unoptimized or sanitized build mean nothing, so only the release preset
 # turns this on.
-option(RTBUS_BUILD_BENCHMARKS "Build the latency harness and the microbenchmarks" OFF)
+option(RTBUS_BUILD_BENCHMARKS "Build the benchmarks" OFF)
 if(RTBUS_BUILD_BENCHMARKS)
   add_subdirectory(bench)
 endif()
