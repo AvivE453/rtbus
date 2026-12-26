@@ -325,6 +325,20 @@ TEST(UdpSubscriptionTest, TakesNothingFromAPublisherItWasNotToldToAccept) {
   EXPECT_EQ(subscription.lost(), 0u);
 }
 
+// 0 stands for no publisher, so a datagram that carries it must not match.
+TEST(UdpSubscriptionTest, TakesNothingWhileItAcceptsNoPublisher) {
+  std::vector<int> received;
+  UdpSubscription subscription = subscribe(received);
+  DatagramHeader from_nobody = pose_header(0, 10);
+  from_nobody.publisher_id = 0;
+
+  send(subscription, from_nobody, 10);
+  receive_until_quiet(subscription);
+
+  EXPECT_TRUE(received.empty());
+  EXPECT_EQ(subscription.rejected(), 1u);
+}
+
 // A publisher accepted from scratch starts the tracker over: its first message is not
 // compared with the sequence numbers of the one before.
 TEST(UdpSubscriptionTest, TakesMessagesFromANewlyAcceptedPublisherOnly) {
