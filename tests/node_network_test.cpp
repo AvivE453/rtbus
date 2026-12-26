@@ -1,5 +1,8 @@
+#include <arpa/inet.h>
 #include <gtest/gtest.h>
+#include <netinet/in.h>
 #include <poll.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include <array>
@@ -132,8 +135,8 @@ class NodeNetworkTest : public ::testing::Test {
     send(announcement);
   }
 
-  // The next publisher announcement heard for `topic`, or nullopt if none comes within a
-  // second.
+  // The next publisher announcement heard for `topic`, or nullopt once nothing at all, for any
+  // topic, has been heard for a second.
   std::optional<Announcement> next_announcement(const std::string& topic) {
     while (const std::optional<std::vector<std::uint8_t>> datagram = receive(discovery_)) {
       const std::optional<Announcement> announcement =
@@ -387,6 +390,34 @@ TEST_F(NodeNetworkTest, UdpStopsWhenTheSubscriberElsewhereFallsSilent) {
   }
 
   EXPECT_FALSE(receive(network, kSettle));
+}
+
+// All of 127.0.0.0/8 is this host's, so a second address needs no second interface. The
+// source address of what arrives tells which one the Node sent from; UdpSocket does not give
+// it, hence recvfrom().
+TEST_F(NodeNetworkTest, MessagesGoOutFromTheNodesInterfaceAddress) {
+  const std::string topic = unique_topic("pose");
+  const UdpSocket network = UdpSocket::join(detail::topic_endpoint(topic), loopback);
+  NodeOptions on_another_address = options();
+  on_another_address.interface_address = "127.0.0.2";
+  Node node("node", on_another_address);
+  Publisher<Pose> publisher = node.advertise<Pose>(topic);
+  static_cast<void>(announce_subscriber(topic, elsewhere_));
+  static_cast<void>(publish_until_one_arrives(publisher, network));
+
+  publisher.publish(Pose{});
+  pollfd entry{network.fd(), POLLIN, 0};
+  ASSERT_EQ(::poll(&entry, 1, /*timeout_ms=*/1000), 1);
+  std::array<std::uint8_t, detail::kMaxDatagramSize> datagram{};
+  sockaddr_in source{};
+  socklen_t length = sizeof(source);
+  ASSERT_GT(::recvfrom(network.fd(), datagram.data(), datagram.size(), 0,
+                       reinterpret_cast<sockaddr*>(&source), &length),
+            0);
+
+  std::array<char, INET_ADDRSTRLEN> text{};
+  ::inet_ntop(AF_INET, &source.sin_addr, text.data(), text.size());
+  EXPECT_STREQ(text.data(), "127.0.0.2");
 }
 
 // The Publisher shares the Node's discovery, so it still sends, announces and says goodbye

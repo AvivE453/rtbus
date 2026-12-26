@@ -154,8 +154,8 @@ TEST(DiscoveryTest, AnnouncesAPublisherAtOnce) {
 }
 
 // Not sooner than the period: a loop that forgot to move its next tick on would send
-// without pause. Four, not three: the thread's first tick, or the answer to its own
-// announcement heard back as a newcomer, may send the same announcement again at once.
+// without pause. Four, not three: the thread's first tick and, up to kAnswerGap later, the
+// answer to its own announcement heard back as a newcomer may both send it again.
 TEST(DiscoveryTest, AnnouncesAgainEveryPeriod) {
   Discovery discovery(fresh_group, loopback);
   const UdpSocket listener = UdpSocket::join(discovery.group(), loopback);
@@ -553,8 +553,9 @@ TEST(DiscoveryTest, UnwatchWaitsForACallbackThatIsRunning) {
   EXPECT_FALSE(running);
 }
 
-// A newcomer hears of this Node's participants at once, not at its next tick. Synced to a
-// tick first, so the next one is most of a period away when the newcomer announces itself.
+// A newcomer hears of this Node's participants at once, not at its next tick. The second
+// announcement of 7 is the first tick, or an answer just after it, so once it is heard the
+// next tick is most of a period away.
 TEST(DiscoveryTest, ANewcomerIsAnsweredAtOnce) {
   Discovery old_side(fresh_group, loopback);
   const UdpSocket listener = UdpSocket::join(old_side.group(), loopback);
@@ -612,7 +613,7 @@ TEST(DiscoveryTest, ManyNewcomersTogetherShareAFewAnswers) {
 }
 
 // Right after an answer, a newcomer has to wait for the next one, but not for the next tick.
-// Synced to a tick first, as in ANewcomerIsAnsweredAtOnce.
+// Waits for the second announcement first, as in ANewcomerIsAnsweredAtOnce.
 TEST(DiscoveryTest, ANewcomerRightAfterAnAnswerIsAnsweredToo) {
   Discovery old_side(fresh_group, loopback);
   const UdpSocket listener = UdpSocket::join(old_side.group(), loopback);
@@ -636,6 +637,44 @@ TEST(DiscoveryTest, ANewcomerRightAfterAnAnswerIsAnsweredToo) {
       FAIL() << id << " was not answered";
     }
   }
+
+  EXPECT_LT(since(start), kAnnouncementPeriod / 2);
+}
+
+// While a newcomer waits out the gap after the last answer, participants already known go on
+// renewing, and hearing them must not make the Node forget that it owes an answer. Waits for
+// the second announcement first, as in ANewcomerIsAnsweredAtOnce.
+TEST(DiscoveryTest, ANewcomerWaitingForItsAnswerIsNotForgottenWhenOthersRenew) {
+  Discovery old_side(fresh_group, loopback);
+  const UdpSocket listener = UdpSocket::join(old_side.group(), loopback);
+  old_side.announce(alive(7));
+  if (!receive_announcement(listener) || !receive_announcement(listener)) {
+    FAIL() << "7 was not announced twice";
+  }
+  forget_what_was_heard(listener);
+  const UdpSocket others = UdpSocket::multicast_sender(loopback);
+  const auto send_alive = [&](std::uint64_t id) {
+    std::array<std::uint8_t, kAnnouncementWireSize> bytes{};
+    encode(alive(id), bytes.data());
+    ASSERT_TRUE(others.send_to(bytes.data(), bytes.size(), old_side.group()));
+  };
+  const auto hears_7 = [&] {
+    std::optional<Announcement> heard;
+    do {
+      heard = receive_announcement(listener);
+    } while (heard && heard->id != 7);
+    return heard.has_value();
+  };
+
+  const Clock::time_point start = Clock::now();
+  send_alive(8);
+  ASSERT_TRUE(hears_7()) << "8 was not answered";
+  send_alive(9);
+  for (int renewal = 0; renewal < 5; ++renewal) {
+    std::this_thread::sleep_for(milliseconds{1});
+    send_alive(8);
+  }
+  ASSERT_TRUE(hears_7()) << "9 was not answered";
 
   EXPECT_LT(since(start), kAnnouncementPeriod / 2);
 }

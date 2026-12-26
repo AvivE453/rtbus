@@ -40,9 +40,10 @@ DatagramHeader pose_header(std::uint64_t sequence, int value) {
 }
 
 // Sends a datagram built by hand, so a test can pick sequence numbers no real publisher
-// would send.
-void send(const UdpSubscription& subscription, const DatagramHeader& header, int value) {
-  std::array<std::uint8_t, kHeaderWireSize + sizeof(int)> datagram{};
+// would send, or add bytes that do not belong there.
+void send(const UdpSubscription& subscription, const DatagramHeader& header, int value,
+          std::size_t extra_bytes = 0) {
+  std::vector<std::uint8_t> datagram(kHeaderWireSize + sizeof(int) + extra_bytes);
   encode(header, datagram.data());
   std::memcpy(datagram.data() + kHeaderWireSize, &value, sizeof(value));
   const UdpSocket sender = UdpSocket::multicast_sender(loopback);
@@ -80,14 +81,14 @@ UdpSubscription subscribe_to_images(std::vector<Image>& received) {
                          });
 }
 
-// Sends one fragment of `image` by hand, as message `sequence` of publisher 1, so a test
+// Sends one fragment of `image` by hand, as message `sequence` of `publisher_id`, so a test
 // can choose which fragments arrive and in what order.
 void send_fragment(const UdpSubscription& subscription, std::uint64_t sequence, const Image& image,
-                   std::uint16_t index) {
+                   std::uint16_t index, std::uint64_t publisher_id = 1) {
   DatagramHeader header;
   header.topic_id = fnv1a("camera", 6);
   header.type_fingerprint = image_type.fingerprint;
-  header.publisher_id = 1;
+  header.publisher_id = publisher_id;
   header.sequence = sequence;
   header.message_size = sizeof(Image);
   header.fragment_index = index;
@@ -332,6 +333,100 @@ TEST(UdpSubscriptionTest, AStrangersFragmentDoesNotInterruptAMessage) {
 
   ASSERT_EQ(received.size(), 1u);
   EXPECT_EQ(received[0].pixels, image.pixels);
+}
+
+// A publisher that crashes in the middle of a large message and is restarted counts from 0
+// again. After sequence 5 its successor's message looks like an older one, and after 0 like
+// the same one: only the publisher's id tells them apart.
+TEST(UdpSubscriptionTest, AMessageTheOldPublisherLeftUnfinishedDoesNotHoldBackTheNewOne) {
+  for (const std::uint64_t unfinished : {5, 0}) {
+    SCOPED_TRACE("unfinished message " + std::to_string(unfinished));
+    std::vector<Image> received;
+    UdpSubscription subscription = subscribe_to_images(received);
+    subscription.accept_only(1);
+    send_fragment(subscription, unfinished, make_image(1), 0);
+    receive_until_quiet(subscription);
+
+    subscription.accept_only(2);
+    const Image image = make_image(2);
+    for (const std::uint16_t index : std::array<std::uint16_t, 3>{0, 1, 2}) {
+      send_fragment(subscription, 0, image, index, /*publisher_id=*/2);
+    }
+    receive_until_quiet(subscription);
+
+    ASSERT_EQ(received.size(), 1u);
+    EXPECT_EQ(received[0].pixels, image.pixels);
+    EXPECT_EQ(subscription.corrupted(), 0u);
+  }
+}
+
+// The index comes from the network and says where in the message the bytes go. Full size: past
+// the last fragment, fragment_size() wraps around and asks for that much.
+TEST(UdpSubscriptionTest, RejectsAFragmentPastTheLastOne) {
+  std::vector<Image> received;
+  UdpSubscription subscription = subscribe_to_images(received);
+  subscription.accept_only(1);
+  const Image image = make_image(5);
+  DatagramHeader past_the_end;
+  past_the_end.topic_id = fnv1a("camera", 6);
+  past_the_end.type_fingerprint = image_type.fingerprint;
+  past_the_end.publisher_id = 1;
+  past_the_end.message_size = sizeof(Image);
+  past_the_end.fragment_count = fragments_for(sizeof(Image));
+  past_the_end.fragment_index = past_the_end.fragment_count;
+  std::array<std::uint8_t, kMaxDatagramSize> datagram{};
+  encode(past_the_end, datagram.data());
+  const UdpSocket sender = UdpSocket::multicast_sender(loopback);
+  ASSERT_TRUE(sender.send_to(datagram.data(), datagram.size(), subscription.local_endpoint()));
+
+  for (const std::uint16_t index : std::array<std::uint16_t, 3>{0, 1, 2}) {
+    send_fragment(subscription, 0, image, index);
+  }
+  receive_until_quiet(subscription);
+
+  EXPECT_EQ(subscription.rejected(), 1u);
+  ASSERT_EQ(received.size(), 1u);
+  EXPECT_EQ(received[0].pixels, image.pixels);
+}
+
+TEST(UdpSubscriptionTest, AFragmentThatArrivesTwiceDoesNotStandInForAMissingOne) {
+  std::vector<Image> received;
+  UdpSubscription subscription = subscribe_to_images(received);
+  subscription.accept_only(1);
+  const Image image = make_image(6);
+
+  for (const std::uint16_t index : std::array<std::uint16_t, 4>{0, 0, 1, 2}) {
+    send_fragment(subscription, 0, image, index);
+  }
+  receive_until_quiet(subscription);
+
+  ASSERT_EQ(received.size(), 1u);
+  EXPECT_EQ(received[0].pixels, image.pixels);
+  EXPECT_EQ(subscription.corrupted(), 0u);
+}
+
+// The checksum is right in every case, so nothing but the check of that one field keeps the
+// datagram from being delivered.
+TEST(UdpSubscriptionTest, RejectsADatagramThatDoesNotFitTheMessageType) {
+  std::vector<int> received;
+  UdpSubscription subscription = subscribe(received);
+  subscription.accept_only(1);
+
+  DatagramHeader another_type = pose_header(0, 10);
+  another_type.type_fingerprint = message_type<float>().fingerprint;
+  send(subscription, another_type, 10);
+  DatagramHeader another_size = pose_header(1, 10);
+  another_size.message_size = 2 * sizeof(int);
+  send(subscription, another_size, 10);
+  DatagramHeader another_count = pose_header(2, 10);
+  another_count.fragment_count = 2;
+  send(subscription, another_count, 10);
+  send(subscription, pose_header(3, 10), 10, /*extra_bytes=*/1);
+  receive_until_quiet(subscription);
+
+  EXPECT_TRUE(received.empty());
+  EXPECT_EQ(subscription.rejected(), 4u);
+  EXPECT_EQ(subscription.corrupted(), 0u);
 }
 
 }  // namespace

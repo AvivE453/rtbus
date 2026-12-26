@@ -200,8 +200,8 @@ class SubscriberNetworkTest : public ::testing::Test {
     send(publisher.announcement(AnnouncementKind::kGoodbye, elsewhere_));
   }
 
-  // The next subscriber announcement heard for `topic`, or nullopt if none comes within a
-  // second.
+  // The next subscriber announcement heard for `topic`, or nullopt once nothing at all, for any
+  // topic, has been heard for a second.
   std::optional<Announcement> next_subscriber_announcement(const std::string& topic) {
     pollfd entry{discovery_.fd(), POLLIN, 0};
     while (::poll(&entry, 1, /*timeout_ms=*/1000) == 1) {
@@ -383,6 +383,24 @@ TEST_F(SubscriberNetworkTest, PassesOverAPublisherElsewhereOfAnotherType) {
   EXPECT_EQ(received.count_of(1), 1u);
 }
 
+// The same with a publisher here, whose type keeps it from being read through shared memory:
+// it must not count as the publisher here either, or the subscription would take none.
+TEST_F(SubscriberNetworkTest, PassesOverAPublisherHereOfAnotherType) {
+  const std::string topic = unique_topic("pose");
+  Node node("node", options());
+  Received received;
+  const Subscriber<Pose> subscriber = node.subscribe<Pose>(topic, received.callback());
+  UdpPublisher of_ints(topic, detail::message_type<int>(), detail::topic_endpoint(topic), loopback);
+  announce(of_ints, here_);
+  std::this_thread::sleep_for(kSettle);
+
+  UdpPublisher of_poses = publisher_of(topic);
+  announce(of_poses, elsewhere_);
+  publish_until_one_more_arrives(of_poses, 1, received);
+
+  EXPECT_EQ(received.count_of(1), 1u);
+}
+
 // Two publishers on one topic is a mistake the user is told about. Meanwhile the
 // subscription keeps to the one it has, rather than take both, which would interleave two
 // streams, or jump between them.
@@ -432,6 +450,36 @@ TEST_F(SubscriberNetworkTest, TakesNothingFromElsewhereWhileAPublisherHereLives)
   }
 
   EXPECT_EQ(received.count_of(2), 0u) << "a pose from elsewhere got in beside the one here";
+}
+
+// The other order: the subscriber already takes a publisher elsewhere when one appears here,
+// and must let go of it.
+TEST_F(SubscriberNetworkTest, LeavesItsPublisherElsewhereWhenOneAppearsHere) {
+  const std::string topic = unique_topic("pose");
+  Node node("node", options());
+  Received received;
+  const Subscriber<Pose> subscriber = node.subscribe<Pose>(topic, received.callback());
+  UdpPublisher elsewhere = publisher_of(topic);
+  announce(elsewhere, elsewhere_);
+  publish_until_one_more_arrives(elsewhere, 2, received);
+
+  Publisher<Pose> here = node.advertise<Pose>(topic);
+  while (here.subscriber_count() == 0) {
+    std::this_thread::sleep_for(milliseconds{1});
+  }
+  std::this_thread::sleep_for(kSettle);
+  const std::size_t from_elsewhere = received.count_of(2);
+  for (std::uint32_t sequence = 100; sequence < 103; ++sequence) {
+    const Pose pose{2, 0, sequence};
+    elsewhere.publish(&pose, sizeof(pose));
+  }
+  std::this_thread::sleep_for(kSettle);
+  here.publish(Pose{1, 0, 0});
+  while (received.count_of(1) == 0) {
+    std::this_thread::sleep_for(milliseconds{1});
+  }
+
+  EXPECT_EQ(received.count_of(2), from_elsewhere) << "the publisher elsewhere still got in";
 }
 
 // One publisher writes shared memory, another sends over UDP, so both of the subscriber's

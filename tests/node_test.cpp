@@ -130,6 +130,27 @@ TEST(NodeTest, UnpublishedLoanReturnsItsMemory) {
   SUCCEED();
 }
 
+// The chunk still holds what the last message left there, and only fields without a default may
+// show it.
+TEST(NodeTest, ALoanGivesFieldsTheirDefaultsEvenInAReusedChunk) {
+  struct WithDefault {
+    int value = 7;
+  };
+  Node node("node");
+  auto publisher = node.advertise<WithDefault>(unique_topic("defaults"));
+  const WithDefault* first_chunk = nullptr;
+  {
+    const Loan<WithDefault> loan = publisher.loan();
+    loan->value = 1;
+    first_chunk = &*loan;
+  }
+
+  const Loan<WithDefault> loan = publisher.loan();
+
+  ASSERT_EQ(&*loan, first_chunk) << "another chunk, so the test shows nothing";
+  EXPECT_EQ(loan->value, 7);
+}
+
 TEST(NodeTest, ThirdOutstandingLoanIsRefusedEvenWithoutSubscribers) {
   Node node("node");
   auto publisher = node.advertise<int>(unique_topic("loans"));
