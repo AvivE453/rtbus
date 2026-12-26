@@ -96,6 +96,8 @@ hands out connections.
   and a Node that hears one it does not know sends its own announcements at once, not at its
   next period. A new subscriber and an existing publisher learn of each other within a network
   round trip, not up to 100 ms later. Messages published before then do not reach the newcomer.
+  A Node answers at most once in 10 ms, and newcomers in between share an answer: when many
+  Nodes start together, answering each one would keep them all busy with answers.
 - **Announcing comes before listening.** A Node may hear announcements faster than it handles
   them. It stops listening when its own are due, sends them, and then goes on: otherwise it
   would fall silent, and everyone would take its publishers and subscribers for dead.

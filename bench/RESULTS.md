@@ -316,7 +316,7 @@ Node still loses announcements, though, and takes live participants for dead: 1,
 
 ### A new Node joins
 
-Whoever hears a participant it does not know answers at once with all of its own, so a new Node
+Whoever hears a participant it does not know answers with all of its own, so a new Node
 is hit by everyone's announcements together. Does it hear them all, and how soon?
 
 ```bash
@@ -331,16 +331,44 @@ The new Node is real, and four threads answer in place of all the others. Two ca
 
 | participants | joins that missed some answers | least known from answers | everyone known, p50 | max |
 |---|---:|---:|---:|---:|
-| 100 | 0 of 50 | 100% | 0.8 ms | 1.7 ms |
-| 1,000 | 3 of 50 | 57% | 2.1 ms | 99 ms |
-| 5,000 | 12 of 50 | 75% | 7.5 ms | 99 ms |
+| 100 | 0 of 50 | 100% | 0.9 ms | 1.4 ms |
+| 1,000 | 3 of 50 | 84% | 2.4 ms | 100 ms |
+| 5,000 | 13 of 50 | 80% | 10.0 ms | 105 ms |
 
 Most joins know everyone within a few milliseconds. In the others the new Node's thread woke up
 late and its receive buffer filled: in a separate check of 60 joins, the kernel counted dropped
 datagrams (`RcvbufErrors`) in both that missed some. What was lost comes with the next period, so everyone is known within
-about 100 ms, as it would be with no answers at all. A second run gave 2 and 15 joins that missed
-some, and at most 104 ms. This host allows a buffer of 416 KB; rtbus asks for
+about 100 ms, as it would be with no answers at all. This host allows a buffer of 416 KB; rtbus asks for
 4 MB.
 
 The answers here come almost together. Nineteen real Nodes (95 participants) in place of the
 threads took 3.1 ms at p50 and 3.9 ms at most.
+
+### Many Nodes start together
+
+The answers help one newcomer. When many Nodes start at the same moment, each of them is a
+newcomer to all the others.
+
+```bash
+./build/release/bench/rtbus_discovery start
+```
+
+All the Nodes are real, with five participants each, in one process on this one machine. Each
+case is 8 starts, and each time is until a Node knows everyone. The lowest and highest of two
+runs, in ms:
+
+| Nodes | p50, before | p50, now | max, before | max, now |
+|---:|---:|---:|---:|---:|
+| 10 | 2.2 | 2.2 | 3.1 to 6.2 | 2.7 to 2.8 |
+| 50 | 40.3 to 40.4 | 12.7 to 15.3 | 131 to 171 | 72 to 94 |
+| 100 | 175 to 205 | 87 to 100 | 325 to 345 | 236 to 241 |
+
+**Before**, a Node answered every newcomer it heard of, with all of its participants, and
+everyone had to read every answer. In a trial of 50 Nodes without any answers, the p50 was 8 to
+10 ms, so the answers were what held them up.
+
+**Now** a Node answers at most once in 10 ms, and the newcomers in between share an answer.
+
+In the second that followed each start, no Node took another for dead, before or now. A hundred
+Nodes are a heavy load for one laptop, and its CPU is part of these times; on machines of their own
+they were not measured.

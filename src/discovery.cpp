@@ -84,16 +84,26 @@ void Discovery::unwatch(std::uint64_t watch_id) {
 
 void Discovery::run() {
   Clock::time_point next_tick = Clock::now();
+  bool newcomer_waiting = false;
+  Clock::time_point may_answer_at = next_tick;
   for (;;) {
-    Clock::time_point now = Clock::now();
+    const Clock::time_point now = Clock::now();
     if (now >= next_tick) {
       tick(now);
       next_tick = now + kAnnouncementPeriod;
+      newcomer_waiting = false;
+      may_answer_at = now + kAnswerGap;
+    } else if (newcomer_waiting && now >= may_answer_at) {
+      send_all();
+      newcomer_waiting = false;
+      may_answer_at = now + kAnswerGap;
     }
+    const Clock::time_point wake_at =
+        newcomer_waiting ? std::min(may_answer_at, next_tick) : next_tick;
 
     // Rounded up: rounded down, the last fraction of a millisecond would be a timeout of
-    // 0, and the loop would spin until the tick.
-    const auto timeout = std::chrono::ceil<std::chrono::milliseconds>(next_tick - now);
+    // 0, and the loop would spin until then.
+    const auto timeout = std::chrono::ceil<std::chrono::milliseconds>(wake_at - now);
     std::array<pollfd, 2> waiting_for{{{listener_.fd(), POLLIN, 0}, {stop_.get(), POLLIN, 0}}};
     // Returns early if a signal interrupts it (EINTR); the loop then simply goes round.
     ::poll(waiting_for.data(), waiting_for.size(), static_cast<int>(timeout.count()));
@@ -102,7 +112,11 @@ void Discovery::run() {
       return;
     }
     if ((waiting_for[0].revents & POLLIN) != 0) {
-      receive_announcements(next_tick);
+      // Unanswered, a newcomer would learn of this Node's participants only at the next tick,
+      // up to a period from now, and a subscriber elsewhere would throw away a publisher's
+      // first messages until then, not knowing yet whose they are. This Node's own new
+      // participants, heard back, count as newcomers too: one extra round, not worth a check.
+      newcomer_waiting = receive_announcements(next_tick) || newcomer_waiting;
     }
   }
 }
@@ -115,36 +129,28 @@ void Discovery::tick(Clock::time_point now) {
   }
 }
 
-void Discovery::receive_announcements(Clock::time_point until) {
+bool Discovery::receive_announcements(Clock::time_point until) {
   bool heard_a_newcomer = false;
-  {
-    const std::lock_guard<std::mutex> lock(table_mutex_);
-    // One byte over an announcement: a longer datagram, cut short here, still shows as too
-    // long, and decode_announcement() rejects it.
-    std::array<std::uint8_t, kAnnouncementWireSize + 1> datagram{};
-    for (Clock::time_point now = Clock::now(); now < until; now = Clock::now()) {
-      const std::optional<std::size_t> size = listener_.receive(datagram.data(), datagram.size());
-      if (!size) {
-        break;
-      }
-      const std::optional<Announcement> announcement = decode_announcement(datagram.data(), *size);
-      if (!announcement) {
-        continue;
-      }
-      if (announcement->kind == AnnouncementKind::kAlive && !table_.find(announcement->id)) {
-        heard_a_newcomer = true;
-      }
-      table_.on_announcement(*announcement, now);
-      notify(announcement->topic_id, &*announcement);
+  const std::lock_guard<std::mutex> lock(table_mutex_);
+  // One byte over an announcement: a longer datagram, cut short here, still shows as too
+  // long, and decode_announcement() rejects it.
+  std::array<std::uint8_t, kAnnouncementWireSize + 1> datagram{};
+  for (Clock::time_point now = Clock::now(); now < until; now = Clock::now()) {
+    const std::optional<std::size_t> size = listener_.receive(datagram.data(), datagram.size());
+    if (!size) {
+      break;
     }
+    const std::optional<Announcement> announcement = decode_announcement(datagram.data(), *size);
+    if (!announcement) {
+      continue;
+    }
+    if (announcement->kind == AnnouncementKind::kAlive && !table_.find(announcement->id)) {
+      heard_a_newcomer = true;
+    }
+    table_.on_announcement(*announcement, now);
+    notify(announcement->topic_id, &*announcement);
   }
-  // Otherwise the newcomer would learn of this Node's participants only at the next tick,
-  // up to a period from now, and a subscriber elsewhere would throw away a publisher's
-  // first messages until then, not knowing yet whose they are. This Node's own new
-  // participants, heard back, count as newcomers too: one extra round, not worth a check.
-  if (heard_a_newcomer) {
-    send_all();
-  }
+  return heard_a_newcomer;
 }
 
 void Discovery::notify(std::uint64_t topic_id, const Announcement* heard) {

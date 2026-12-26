@@ -579,5 +579,66 @@ TEST(DiscoveryTest, ANewcomerIsAnsweredAtOnce) {
   EXPECT_LT(took, kAnnouncementPeriod / 4);
 }
 
+// Twenty newcomers, a millisecond apart. The limit comes from the time it really took, so a slow
+// machine cannot fail the test.
+TEST(DiscoveryTest, ManyNewcomersTogetherShareAFewAnswers) {
+  Discovery old_side(fresh_group, loopback);
+  const UdpSocket listener = UdpSocket::join(old_side.group(), loopback);
+  old_side.announce(alive(7));
+  forget_what_was_heard(listener);
+
+  constexpr int kNewcomers = 20;
+  const UdpSocket newcomers = UdpSocket::multicast_sender(loopback);
+  const Clock::time_point start = Clock::now();
+  for (std::uint64_t id = 100; id < 100 + kNewcomers; ++id) {
+    std::array<std::uint8_t, kAnnouncementWireSize> bytes{};
+    encode(alive(id), bytes.data());
+    ASSERT_TRUE(newcomers.send_to(bytes.data(), bytes.size(), old_side.group()));
+    std::this_thread::sleep_for(milliseconds{1});
+  }
+  int answers = 0;
+  std::array<std::uint8_t, kAnnouncementWireSize> datagram{};
+  while (const std::optional<std::size_t> size =
+             listener.receive(datagram.data(), datagram.size())) {
+    const std::optional<Announcement> heard = decode_announcement(datagram.data(), *size);
+    if (heard && heard->id == 7) {
+      ++answers;
+    }
+  }
+
+  const auto ticks = since(start) / kAnnouncementPeriod + 1;
+  EXPECT_GE(answers, 1);
+  EXPECT_LE(answers, since(start) / kAnswerGap + 1 + ticks);
+}
+
+// Right after an answer, a newcomer has to wait for the next one, but not for the next tick.
+// Synced to a tick first, as in ANewcomerIsAnsweredAtOnce.
+TEST(DiscoveryTest, ANewcomerRightAfterAnAnswerIsAnsweredToo) {
+  Discovery old_side(fresh_group, loopback);
+  const UdpSocket listener = UdpSocket::join(old_side.group(), loopback);
+  old_side.announce(alive(7));
+  if (!receive_announcement(listener) || !receive_announcement(listener)) {
+    FAIL() << "7 was not announced twice";
+  }
+  forget_what_was_heard(listener);
+
+  const UdpSocket newcomers = UdpSocket::multicast_sender(loopback);
+  const Clock::time_point start = Clock::now();
+  for (const std::uint64_t id : {8, 9}) {
+    std::array<std::uint8_t, kAnnouncementWireSize> bytes{};
+    encode(alive(id), bytes.data());
+    ASSERT_TRUE(newcomers.send_to(bytes.data(), bytes.size(), old_side.group()));
+    std::optional<Announcement> heard;
+    do {
+      heard = receive_announcement(listener);
+    } while (heard && heard->id != 7);
+    if (!heard) {
+      FAIL() << id << " was not answered";
+    }
+  }
+
+  EXPECT_LT(since(start), kAnnouncementPeriod / 2);
+}
+
 }  // namespace
 }  // namespace rtbus::detail

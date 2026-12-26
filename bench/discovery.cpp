@@ -4,6 +4,7 @@
 //   rtbus_discovery load   how busy one Node's discovery thread is
 //   rtbus_discovery pace   how far apart a Node's announcements really are
 //   rtbus_discovery join   how soon a new Node knows everyone, when they all answer it at once
+//   rtbus_discovery start  how soon many Nodes that start together know each other
 //
 // Every Node has five participants. A few Nodes are real, each a Discovery with its thread. A
 // sender plays all the others: it announces them once a period, each Node at its own moment.
@@ -256,8 +257,8 @@ void measure_pace(int participants) {
   std::fflush(stdout);
 }
 
-// Answers a newcomer as the Nodes with participants [first, last) would: with all of them, at
-// once, whenever it hears one it does not know.
+// Answers a newcomer as the Nodes with participants [first, last) would: with all of them, when
+// it hears one it does not know, but not twice within kAnswerGap.
 class Answering {
  public:
   Answering(const Endpoint& group, int first, int last)
@@ -265,16 +266,22 @@ class Answering {
           const UdpSocket sender = UdpSocket::multicast_sender(loopback);
           std::set<std::uint64_t> known;
           pollfd entry{newcomer_.fd(), POLLIN, 0};
+          bool someone_new = false;
+          Clock::time_point may_answer_at = Clock::now();
           while (!stop_) {
-            ::poll(&entry, 1, /*timeout_ms=*/10);
-            bool someone_new = false;
+            ::poll(&entry, 1, /*timeout_ms=*/someone_new ? 1 : 10);
             while (const std::optional<Heard> heard = next_heard(newcomer_)) {
               someone_new = known.insert(heard->id).second || someone_new;
             }
-            for (int participant = first; someone_new && participant < last; ++participant) {
+            if (!someone_new || Clock::now() < may_answer_at) {
+              continue;
+            }
+            for (int participant = first; participant < last; ++participant) {
               send(sender, group, alive(participant, kEveryonesTopic));
             }
-            answers_ += someone_new ? 1 : 0;
+            ++answers_;
+            someone_new = false;
+            may_answer_at = Clock::now() + kAnswerGap;
           }
         }) {}
   ~Answering() {
@@ -293,8 +300,8 @@ class Answering {
   std::thread thread_;
 };
 
-// How many of the others the Node knows right now.
-std::size_t others_known(Discovery& discovery) {
+// How many participants on kEveryonesTopic the Node knows right now.
+std::size_t known_to(Discovery& discovery) {
   std::size_t known = 0;
   discovery.unwatch(discovery.watch(
       kEveryonesTopic,
@@ -344,7 +351,7 @@ Joining join(int participants, bool periodic) {
   while (known < static_cast<std::size_t>(others) &&
          Clock::now() - start < (periodic ? 3 : 1) * kAnnouncementPeriod) {
     std::this_thread::sleep_for(std::chrono::microseconds{500});
-    known = others_known(newcomer);
+    known = known_to(newcomer);
   }
   joining.everyone_known_ms =
       std::chrono::duration<double, std::milli>(Clock::now() - start).count();
@@ -380,6 +387,71 @@ void measure_join(int participants) {
   std::fflush(stdout);
 }
 
+struct Started {
+  double everyone_known_ms;
+  bool forgot_someone;  // afterwards, though everyone was alive
+};
+
+// Starts one Node, and watches for a second how many of `participants` it knows.
+Started start_node(Discovery& discovery, int node, std::size_t participants) {
+  const Clock::time_point start = Clock::now();
+  for (int own = node * kPerNode; own < (node + 1) * kPerNode; ++own) {
+    static_cast<void>(discovery.watch(
+        topic_of(own), [](const std::vector<Announcement>&, const Announcement*) {}));
+    discovery.announce(alive(own, kEveryonesTopic));
+  }
+  Started started{};
+  while (known_to(discovery) < participants && Clock::now() - start < std::chrono::seconds{1}) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{2});
+  }
+  started.everyone_known_ms =
+      std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+  while (Clock::now() - start < std::chrono::seconds{1}) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{20});
+    started.forgot_someone = started.forgot_someone || known_to(discovery) < participants;
+  }
+  return started;
+}
+
+void measure_start(int nodes) {
+  constexpr int kTimes = 8;
+  std::vector<double> took_ms;
+  int forgot = 0;
+  for (int i = 0; i < kTimes; ++i) {
+    const Endpoint group{kDiscoveryAddress,
+                         UdpSocket::join({kDiscoveryAddress, 0}, loopback).local_endpoint().port};
+    const Clock::time_point together = Clock::now() + std::chrono::milliseconds{100};
+    std::vector<Started> started(static_cast<std::size_t>(nodes));
+    std::atomic<int> finished{0};
+    std::vector<std::thread> users;
+    users.reserve(started.size());
+    for (int node = 0; node < nodes; ++node) {
+      users.emplace_back([&, node] {
+        std::this_thread::sleep_until(together);
+        Discovery discovery(group, loopback);
+        started[static_cast<std::size_t>(node)] =
+            start_node(discovery, node, started.size() * kPerNode);
+        // Nobody leaves early: the others would hear its goodbye and count it as forgotten.
+        ++finished;
+        while (finished < nodes) {
+          std::this_thread::sleep_for(std::chrono::milliseconds{5});
+        }
+      });
+    }
+    for (std::thread& user : users) {
+      user.join();
+    }
+    for (const Started& one : started) {
+      took_ms.push_back(one.everyone_known_ms);
+      forgot += one.forgot_someone ? 1 : 0;
+    }
+  }
+  std::sort(took_ms.begin(), took_ms.end());
+  std::printf("%6d %8d %12.1f %8.1f %8.1f %7d of %5zu\n", nodes, kTimes, percentile(took_ms, 0.5),
+              percentile(took_ms, 0.99), took_ms.back(), forgot, took_ms.size());
+  std::fflush(stdout);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -402,8 +474,14 @@ int main(int argc, char** argv) {
       for (const int participants : {100, 1000, 5000}) {
         measure_join(participants);
       }
+    } else if (what == "start") {
+      std::printf("%6s %8s %12s %8s %8s %16s\n", "Nodes", "starts", "all in ms p50", "p99", "max",
+                  "forgot someone");
+      for (const int nodes : {10, 50, 100}) {
+        measure_start(nodes);
+      }
     } else {
-      std::fprintf(stderr, "usage: rtbus_discovery load|pace|join\n");
+      std::fprintf(stderr, "usage: rtbus_discovery load|pace|join|start\n");
       return 2;
     }
   } catch (const std::exception& error) {

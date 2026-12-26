@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -18,6 +19,11 @@ namespace rtbus::detail {
 // 239.255.0.0/16 is the narrowest administratively scoped range (RFC 2365), which routers
 // keep local.
 inline constexpr const char* kDiscoveryAddress = "239.255.0.1";
+
+// A Node answers a participant it did not know with all of its own, but not twice within this
+// gap: when many Nodes start together, whoever came in between shares one answer. Otherwise
+// everyone would answer everyone, and the answers alone would hold them all up.
+inline constexpr std::chrono::milliseconds kAnswerGap{10};
 
 // One Node's part in discovery: a thread that announces the Node's publishers and
 // subscribers every kAnnouncementPeriod, and listens to every participant's announcements to
@@ -73,8 +79,9 @@ class Discovery {
   void run();
   void tick(Clock::time_point now);
   // Takes the announcements waiting on the socket, but only `until` then: they may come faster
-  // than they are handled, and this Node must still announce its own in time.
-  void receive_announcements(Clock::time_point until);
+  // than they are handled, and this Node must still announce its own in time. Returns whether
+  // one came from a participant not known before.
+  [[nodiscard]] bool receive_announcements(Clock::time_point until);
   // table_mutex_ must be held.
   void notify(std::uint64_t topic_id, const Announcement* heard);
   void send_all();
