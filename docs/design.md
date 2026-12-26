@@ -117,7 +117,9 @@ from it instead.
   one of its own type.
 - **A full topic**, while the subscriber waits for its publisher.
 - **A publisher here from another version of rtbus**, whose shared memory it cannot read.
-- **A failed system call**, such as `shm_open` refused for lack of permission.
+- **A system call that fails while the subscriber connects**, such as `shm_open` refused for lack
+  of permission. After that none should fail, short of a bug in rtbus or a machine out of memory,
+  and one that does ends the process with its error message.
 - **More than one live publisher on the topic**, here and elsewhere or both elsewhere. A
   publisher that crashes and is restarted at once would look like two for the rest of the old
   one's lease, 300 ms. So two count only once both were heard renewing after both were known: a
