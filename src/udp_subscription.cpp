@@ -60,7 +60,7 @@ bool UdpSubscription::is_assembling(const DatagramHeader& header) const {
 
 // A late fragment of a message already given up on must not make us give up a newer one
 // still being put together. Once the newer one is whole, an older message may go ahead: the
-// tracker then counts it as stale.
+// tracker drops it as stale, unless the newer one was damaged and never delivered.
 bool UdpSubscription::interrupts_a_newer_message(const DatagramHeader& header) const {
   return assembling_ && fragments_in_ < fragment_count_ &&
          assembling_->publisher_id == header.publisher_id &&

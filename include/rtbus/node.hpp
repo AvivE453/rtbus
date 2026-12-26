@@ -35,7 +35,9 @@ class Node {
   [[nodiscard]] const std::string& name() const { return name_; }
 
   // Throws std::invalid_argument for a topic name that is not 1 to 200 characters of
-  // [A-Za-z0-9_.-], and std::runtime_error if the topic already has a live publisher.
+  // [A-Za-z0-9_.-], and std::runtime_error if the topic already has a live publisher in this
+  // shm domain. One elsewhere is not detected here: subscribers report it through
+  // SubscriberOptions::on_error.
   template <typename T>
   [[nodiscard]] Publisher<T> advertise(const std::string& topic) {
     return Publisher<T>(topic, discovery_, shm_domain_, interface_address_);
@@ -46,8 +48,11 @@ class Node {
   // is replaced; messages published while it is not connected are not delivered to it. A
   // publisher outside this process's shm domain reaches it over UDP, where queue_capacity
   // and wait_mode do not apply: each message goes to the callback as it arrives.
-  // Throws std::invalid_argument if the topic's current publisher carries another message
-  // type, and std::runtime_error if the topic already has its maximum of 8 subscribers.
+  // Throws std::invalid_argument for a topic name advertise() would refuse, a queue_capacity
+  // outside 1 to 16, or a publisher in this shm domain that carries another message type; and
+  // std::runtime_error if the topic already has its maximum of 8 subscribers in this shm
+  // domain, or its publisher here is from another version of rtbus. A publisher elsewhere of
+  // another type is not thrown: it is reported through SubscriberOptions::on_error.
   template <typename T>
   [[nodiscard]] Subscriber<T> subscribe(const std::string& topic,
                                         std::function<void(const T&)> callback,
@@ -59,8 +64,8 @@ class Node {
  private:
   std::string name_;
   std::string interface_address_;
-  // Worked out once: it reads the boot id and stats /dev/shm, and cannot change while the
-  // process runs.
+  // Worked out once, when the Node is created: a process that gives itself another /dev/shm,
+  // in a new mount namespace, must do so before.
   std::uint64_t shm_domain_;
   // Shared, not owned: the Node's publishers and subscribers share it too, so a Node
   // destroyed before them does not take discovery away from them.

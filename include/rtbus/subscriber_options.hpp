@@ -27,11 +27,11 @@ struct SubscriberOptions {
   // permission. A problem in shared memory that Node::subscribe() itself finds is thrown from
   // it instead. Each problem is reported when it appears, and again only after it has gone
   // away. The subscriber keeps trying meanwhile. With a problem in the publishers, it keeps
-  // going with one publisher, if any: the one in its own shm domain if there is one, and
-  // otherwise one elsewhere, keeping to it while it lives. With any other problem, it takes
-  // nothing through shared memory until the problem is gone. Runs on one of the subscriber's
-  // threads, never at once with the message callback, and like it must not throw. A publisher
-  // that crashed and was replaced is no second publisher: its lease runs out without its
+  // going with one publisher of its own message type, if any: the one in its own shm domain if
+  // there is one, and otherwise one elsewhere, keeping to it while it lives. With any other
+  // problem, it takes nothing through shared memory until the problem is gone. Runs on one of the
+  // subscriber's threads, never at once with the message callback, and like it must not throw. A
+  // publisher that crashed and was replaced is no second publisher: its lease runs out without its
   // renewing it. Empty by default: errors are not reported.
   std::function<void(const std::exception&)> on_error = nullptr;
 };

@@ -43,7 +43,8 @@ class UdpSubscription {
   // fit the message type).
   [[nodiscard]] std::uint64_t rejected() const noexcept { return rejected_; }
   // Messages put together whole whose checksum did not match. They are not delivered, so
-  // the next message delivered counts them as lost too. Any thread may ask, as for lost().
+  // the next message delivered counts them as lost too, except those before the first one
+  // delivered from their publisher. Any thread may ask, as for lost().
   [[nodiscard]] std::uint64_t corrupted() const noexcept {
     return corrupted_.load(std::memory_order_relaxed);
   }

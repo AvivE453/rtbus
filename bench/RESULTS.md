@@ -188,7 +188,7 @@ Each cell is the share delivered, with the formula's in brackets:
 | 1 MB | 737 | 99.0% | 48.3% (47.8%) | 0.3% (0.1%) | 0.0% (0.0%) |
 
 The formula holds. Large messages need a network that loses almost nothing, or a mode that
-sends lost fragments again, which is planned for phase 4.
+sends lost fragments again, which is planned.
 
 ### The receive buffer
 
@@ -306,15 +306,17 @@ when the kernel received each announcement of the ten. Each case lasts 20 second
 | 1,000 | 100.0 | 100.5 | 100.9 to 101.1 | 100.9 to 103.0 |
 | 5,000 | 100.0 | 100.1 to 101.0 | 101.8 to 113.3 | 102.7 to 120.1 |
 
-The longest gap is 120 ms, well inside the 300 ms, and no Node took a live participant for dead.
-The machine had little else to do: the pace under heavy load from other programs was not measured.
+The longest gap is 120 ms, well inside the 300 ms, and no Node took a live participant on its
+own topics for dead (the others were not checked). The machine had little else to do: the pace
+under heavy load from other programs was not measured.
 
 **When a Node cannot keep up.** With the table walk still in place, 5,000 participants keep the
 thread 100% busy. The same run then had a Node silent for 12 seconds: the thread sent its
 announcements only after it had emptied its socket, and the socket never emptied. It now stops
 listening when its own announcements are due, and in that run the longest gap is 130 ms. Such a
-Node still loses announcements, though, and takes live participants for dead: 1,710 times in the
-20 seconds, over the ten Nodes. The change keeps it alive in the eyes of others, not well informed.
+Node still loses announcements, though, and takes live participants for dead: on the Nodes' own
+topics alone, their watchers were told so 1,710 times in the 20 seconds, over the ten Nodes. The
+change keeps it alive in the eyes of others, not well informed.
 
 ### A new Node joins
 

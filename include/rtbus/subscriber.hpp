@@ -26,7 +26,8 @@ class Node;
 template <typename T>
 class Subscriber {
  public:
-  // Messages overwritten because the queue was full when they arrived.
+  // Messages that newer ones replaced in the shared-memory queue because it was full. Those
+  // missing over UDP are in lost().
   [[nodiscard]] std::uint64_t dropped() const { return parts_->shm.dropped(); }
 
   // Messages sent over UDP that were skipped over: a later one was delivered first. A message
@@ -37,7 +38,8 @@ class Subscriber {
   [[nodiscard]] std::uint64_t lost() const { return parts_->network.lost(); }
 
   // Messages that arrived over UDP damaged, and were not delivered. Each is counted in lost()
-  // too, once a later message is delivered.
+  // too, once a later message is delivered, unless it came before the first one delivered from
+  // its publisher.
   [[nodiscard]] std::uint64_t corrupted() const { return parts_->network.corrupted(); }
 
  private:

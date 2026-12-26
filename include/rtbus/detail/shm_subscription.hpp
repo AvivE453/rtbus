@@ -58,8 +58,8 @@ class ShmSubscription {
   std::atomic<bool> stopping_{false};
   // Wakes the thread while it waits between connection attempts.
   WakeSignal retry_signal_;
-  // The message of the last error reported since the last successful connection. Only the
-  // thread touches it.
+  // The message of the last error reported, empty once an attempt to connect finds no error,
+  // even with no publisher there. Only the thread touches it.
   std::string last_error_;
 
   // Guards replacing connection_ and dropped_before_. The thread reads connection_ without

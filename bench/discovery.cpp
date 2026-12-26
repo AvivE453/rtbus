@@ -6,8 +6,10 @@
 //   rtbus_discovery join   how soon a new Node knows everyone, when they all answer it at once
 //   rtbus_discovery start  how soon many Nodes that start together know each other
 //
-// Every Node has five participants. A few Nodes are real, each a Discovery with its thread. A
-// sender plays all the others: it announces them once a period, each Node at its own moment.
+// Every Node has five participants. In `load` and `pace` a few Nodes are real, each a Discovery
+// with its thread, and a sender plays all the others: it announces them once a period, each Node
+// at its own moment. In `join` one Node is real, and four threads answer it for the others. In
+// `start` all of them are real.
 
 #include "rtbus/detail/discovery.hpp"
 
@@ -54,7 +56,8 @@ std::uint64_t topic_of(int participant) {
                                                                : participant / 2);
 }
 
-// In `join`, everyone but the new Node is on one topic, so asking who is on it counts them all.
+// One topic for everyone (in `join`, everyone but the new Node), so asking who is on it counts
+// them all.
 constexpr std::uint64_t kEveryonesTopic = 1'000'000;
 
 Announcement alive(int participant, std::uint64_t topic) {

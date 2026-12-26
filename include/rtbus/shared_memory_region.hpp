@@ -12,7 +12,8 @@ namespace rtbus {
 // the name on destruction; processes that open() an existing region only unmap it.
 // The region keeps its file descriptor open, because file locks on the object belong to
 // the descriptor (see detail/byte_lock.hpp).
-// Names must start with '/'.
+// Names must start with '/'. Creating, opening and mapping throw std::system_error when they
+// fail.
 class SharedMemoryRegion {
  public:
   // Fails if `name` already exists, so two creators can never share a region by accident.

@@ -45,6 +45,7 @@ class IndexRing {
 
     std::optional<std::uint32_t> evicted;
     if (tail - head == capacity_) {
+      // Relaxed: only the producer writes slots, so it reads its own value.
       const std::uint32_t oldest = slot(head).load(std::memory_order_relaxed);
       // The consumer may be popping this same index right now. Whoever moves head_ from
       // `head` to `head + 1` owns it. This must be the strong CAS: a weak one may fail
@@ -76,7 +77,8 @@ class IndexRing {
       // Success means the producer had not evicted `head`, so `index` is the value pushed at
       // that position. Release, paired with the acquire in push(): our read of the slot
       // finishes before the producer sees it as free and overwrites it.
-      // On failure the producer evicted it and `head` now holds the new head: retry.
+      // On failure the producer evicted it and `head` now holds the new head: retry. Relaxed
+      // is enough then: the loop loads tail_ with acquire again before it reads a slot.
       if (head_.compare_exchange_weak(head, head + 1, std::memory_order_release,
                                       std::memory_order_relaxed)) {
         return index;
@@ -99,7 +101,8 @@ class IndexRing {
  private:
   std::atomic<std::uint32_t>& slot(std::uint64_t position) { return slots_[position % capacity_]; }
 
-  // head_ is written by the consumer, tail_ by the producer. On separate cache lines, a write
+  // tail_ is written by the producer only, head_ by the consumer and, only when the ring is
+  // full, by the producer. On separate cache lines, a write
   // to one does not force the other side to reload the line holding the other (false sharing).
   alignas(64) std::atomic<std::uint64_t> head_{0};
   // Not atomic: written only by the constructor, before the ring is used. In a segment, a

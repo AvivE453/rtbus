@@ -24,8 +24,9 @@ class Node;
 // Node::advertise().
 // A topic has one publisher at a time: within an shm domain a second is refused, and over
 // UDP, where nothing can refuse it, a second elsewhere is reported to subscribers through
-// SubscriberOptions::on_error. Publishing never waits for subscribers: a subscriber that
-// falls behind loses its oldest queued messages instead.
+// SubscriberOptions::on_error. Publishing never waits for subscribers. One that falls behind
+// loses its oldest queued messages through shared memory; over UDP it loses those that arrive
+// while its receive buffer is full, and gets the older ones late.
 // Use a Publisher from one thread at a time. Move-only.
 template <typename T>
 class Publisher {
@@ -45,6 +46,9 @@ class Publisher {
     return Loan<T>(core_.get(), *chunk);
   }
 
+  // Throws std::invalid_argument for a loan already published, moved from, or of another
+  // Publisher; and, while a subscriber elsewhere listens, for a message over about 93 MB, too
+  // large for UDP, which the subscribers here have received by then.
   void publish(Loan<T>&& loan) {
     if (loan.publisher_ == nullptr) {
       throw std::invalid_argument("rtbus: the loan was already published or moved from");
@@ -60,7 +64,8 @@ class Publisher {
     network_->publish(core_->payload(loan.chunk_), sizeof(T));
   }
 
-  // Copies `message` into a loan and publishes it.
+  // Copies `message` into a loan of its own and publishes it, so it also throws what loan()
+  // throws.
   void publish(const T& message) {
     Loan<T> message_loan = loan();
     *message_loan = message;

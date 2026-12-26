@@ -180,7 +180,8 @@ void Discovery::send_all() {
 void Discovery::send(const Announcement& announcement) const {
   std::array<std::uint8_t, kAnnouncementWireSize> bytes{};
   encode(announcement, bytes.data());
-  // A full send queue loses this one; the next goes out a period later.
+  // One that is not sent is not retried: the next Alive goes out a period later, and in place
+  // of a lost goodbye the lease runs out.
   static_cast<void>(sender_.send_to(bytes.data(), bytes.size(), group_));
 }
 

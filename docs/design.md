@@ -90,8 +90,8 @@ hands out connections.
   reassembly. It keeps that publisher while it lives, rather than jump between two: the
   callback would get their streams by turns, and since a subscriber follows the sequence
   numbers of one publisher at a time and starts over at each jump, the messages missed in
-  between would be counted nowhere. While a publisher lives in its own domain, it takes none
-  over UDP: the callback would get two streams, interleaved.
+  between would be counted nowhere. While a publisher of its message type lives in its own
+  domain, it takes none over UDP: the callback would get two streams, interleaved.
 - **Newcomers are answered without waiting for the next period.** A participant announces itself
   as soon as it is created, and a Node that hears one it does not know answers with all of its
   own. A new subscriber and an existing publisher usually learn of each other within a network
@@ -189,12 +189,12 @@ that thread reports.
   receives that group's datagrams arriving on any other interface some process on the host
   joined it on, since Linux leaves `IP_MULTICAST_ALL` on. Two Nodes on one host with different
   `interface_address` values therefore receive each other's traffic on a shared topic. Turning
-  the option off is planned for phase 4.
+  the option off is planned.
 - **UDP and one publisher per topic:** shared memory enforces it, since a second publisher
   cannot create the topic's segment. Over UDP nothing can stop a second host from publishing
   the same topic. A subscriber reports it through `SubscriberOptions::on_error` and keeps to
-  one publisher meanwhile: the one in its own shm domain if there is one, and otherwise the
-  one elsewhere it already has.
+  one publisher of its message type meanwhile: the one in its own shm domain if there is one,
+  and otherwise the one elsewhere it already has.
 - **Late error reports:** `on_error` waits for the same mutex as the message callback, and the
   mutex does not hand out turns in order. While messages arrive faster than the callback
   handles them, a report can be delayed.

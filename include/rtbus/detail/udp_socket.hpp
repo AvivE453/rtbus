@@ -43,7 +43,7 @@ class UdpSocket {
   [[nodiscard]] bool send_to(const void* data, std::size_t size, const Endpoint& to) const;
 
   // Takes the next datagram, or returns nullopt if none is waiting. A datagram larger than
-  // `capacity` is cut short.
+  // `capacity` is cut short. Throws std::system_error for any other failure.
   [[nodiscard]] std::optional<std::size_t> receive(void* buffer, std::size_t capacity) const;
 
   [[nodiscard]] Endpoint local_endpoint() const;
