@@ -18,7 +18,7 @@
 namespace rtbus::detail {
 
 // Receives one topic's messages from a multicast group and passes each new one to a
-// callback. It has no thread of its own: its owner calls receive_available() when the
+// callback. It has no thread of its own: its owner calls receive_some() for as long as the
 // socket has datagrams waiting.
 class UdpSubscription {
  public:
@@ -27,9 +27,13 @@ class UdpSubscription {
   UdpSubscription(const std::string& topic, const MessageType& type, const Endpoint& group,
                   const std::string& interface_address, Callback callback);
 
-  // Takes every datagram waiting on the socket, without waiting for more, and delivers the
-  // messages that are new.
-  void receive_available();
+  // Datagrams that receive_some() takes at most.
+  static constexpr int kMaxDatagramsAtOnce = 64;
+
+  // Takes datagrams waiting on the socket, without waiting for more, until it has delivered one
+  // message or taken kMaxDatagramsAtOnce. So it returns to its owner, which may have been asked
+  // to stop, even while datagrams come faster than they are handled.
+  void receive_some();
 
   // From now on takes messages only from this publisher; 0, as at the start, takes none.
   // Checked before anything else, so another publisher's datagrams neither interrupt a
@@ -53,7 +57,8 @@ class UdpSubscription {
   [[nodiscard]] Endpoint local_endpoint() const { return socket_.local_endpoint(); }
 
  private:
-  void handle_datagram(std::size_t size);
+  // Returns whether the datagram completed a message, and it was delivered.
+  bool handle_datagram(std::size_t size);
   [[nodiscard]] bool is_ours(const DatagramHeader& header, std::size_t size) const;
   [[nodiscard]] bool is_assembling(const DatagramHeader& header) const;
   [[nodiscard]] bool interrupts_a_newer_message(const DatagramHeader& header) const;

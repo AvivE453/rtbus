@@ -157,7 +157,7 @@ void NetworkSubscription::run() {
     }
     if ((waiting_for[0].revents & POLLIN) != 0) {
       udp_.accept_only(accepted_publisher_.load(std::memory_order_relaxed));
-      udp_.receive_available();
+      udp_.receive_some();
     }
   }
 }

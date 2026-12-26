@@ -54,7 +54,7 @@ void send(const UdpSubscription& subscription, const DatagramHeader& header, int
 void receive_until_quiet(UdpSubscription& subscription) {
   pollfd entry{subscription.fd(), POLLIN, 0};
   while (::poll(&entry, 1, /*timeout_ms=*/100) == 1) {
-    subscription.receive_available();
+    subscription.receive_some();
   }
 }
 
@@ -119,6 +119,46 @@ TEST(UdpSubscriptionTest, DeliversEveryMessageAPublisherSendsInOrder) {
   EXPECT_EQ(subscription.lost(), 0u);
   EXPECT_EQ(subscription.stale(), 0u);
   EXPECT_EQ(subscription.rejected(), 0u);
+}
+
+// Its owner checks between messages whether it was asked to stop.
+TEST(UdpSubscriptionTest, DeliversOneMessageAtATime) {
+  std::vector<int> received;
+  UdpSubscription subscription = subscribe(received);
+  subscription.accept_only(1);
+  for (const int value : {0, 1, 2}) {
+    send(subscription, pose_header(static_cast<std::uint64_t>(value), value), value);
+  }
+  pollfd entry{subscription.fd(), POLLIN, 0};
+  ASSERT_EQ(::poll(&entry, 1, /*timeout_ms=*/1000), 1);
+
+  subscription.receive_some();
+
+  EXPECT_EQ(received, (std::vector<int>{0}));
+  receive_until_quiet(subscription);
+  EXPECT_EQ(received, (std::vector<int>{0, 1, 2}));
+}
+
+// The same when nothing is delivered: datagrams that are all thrown away could come without end
+// too.
+TEST(UdpSubscriptionTest, TakesALimitedNumberOfDatagramsAtOnce) {
+  std::vector<int> received;
+  UdpSubscription subscription = subscribe(received);
+  subscription.accept_only(1);
+  DatagramHeader stranger = pose_header(0, 10);
+  stranger.publisher_id = 2;
+  constexpr std::uint64_t kSent = UdpSubscription::kMaxDatagramsAtOnce + 10;
+  for (std::uint64_t i = 0; i < kSent; ++i) {
+    send(subscription, stranger, 10);
+  }
+  pollfd entry{subscription.fd(), POLLIN, 0};
+  ASSERT_EQ(::poll(&entry, 1, /*timeout_ms=*/1000), 1);
+
+  subscription.receive_some();
+
+  EXPECT_LE(subscription.rejected(), std::uint64_t{UdpSubscription::kMaxDatagramsAtOnce});
+  receive_until_quiet(subscription);
+  EXPECT_EQ(subscription.rejected(), kSent);
 }
 
 TEST(UdpSubscriptionTest, CountsTheMessagesSkippedOverAsLost) {

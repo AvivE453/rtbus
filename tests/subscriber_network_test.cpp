@@ -266,6 +266,42 @@ TEST_F(SubscriberNetworkTest, ADestroyedSubscriberSaysGoodbye) {
   EXPECT_EQ(heard->id, alive->id);
 }
 
+// With a callback slower than the messages come, there is always one more waiting, and the
+// thread must stop all the same. The sender ends by itself after three seconds, so a Subscriber
+// that cannot close fails the test instead of hanging it.
+TEST_F(SubscriberNetworkTest, ClosesWhileMessagesComeFasterThanItsCallbackHandlesThem) {
+  using Clock = std::chrono::steady_clock;
+  const std::string topic = unique_topic("pose");
+  Node node("node", options());
+  std::atomic<int> calls{0};
+  std::optional<Subscriber<Pose>> subscriber = node.subscribe<Pose>(topic, [&](const Pose&) {
+    ++calls;
+    std::this_thread::sleep_for(milliseconds{2});
+  });
+  UdpPublisher elsewhere = publisher_of(topic);
+  announce(elsewhere, elsewhere_);
+  std::atomic<bool> closed{false};
+  std::thread sending([&] {
+    const Clock::time_point start = Clock::now();
+    while (!closed && Clock::now() - start < milliseconds{3000}) {
+      const Pose pose{1, 0, 0};
+      elsewhere.publish(&pose, sizeof(pose));
+      std::this_thread::sleep_for(std::chrono::microseconds{200});
+    }
+  });
+  while (calls < 10) {
+    std::this_thread::sleep_for(milliseconds{1});
+  }
+
+  const Clock::time_point start = Clock::now();
+  subscriber.reset();
+  const Clock::duration took = Clock::now() - start;
+  closed = true;
+  sending.join();
+
+  EXPECT_LT(took, milliseconds{500});
+}
+
 TEST_F(SubscriberNetworkTest, ASubscriberReceivesMessagesFromAPublisherElsewhere) {
   const std::string topic = unique_topic("pose");
   Node node("node", options());

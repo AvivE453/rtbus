@@ -84,7 +84,7 @@ void run(const Case& test, double loss) {
     pollfd entry{subscription.fd(), POLLIN, 0};
     while (!stop) {
       if (::poll(&entry, 1, /*timeout_ms=*/50) == 1) {
-        subscription.receive_available();
+        subscription.receive_some();
       }
     }
   });

@@ -20,37 +20,40 @@ UdpSubscription::UdpSubscription(const std::string& topic, const MessageType& ty
       message_((type.size + ChunkPool::kAlignment - 1) / ChunkPool::kAlignment),
       arrived_(fragment_count_) {}
 
-void UdpSubscription::receive_available() {
-  while (const std::optional<std::size_t> size =
-             socket_.receive(datagram_.data(), datagram_.size())) {
-    handle_datagram(*size);
+void UdpSubscription::receive_some() {
+  for (int taken = 0; taken < kMaxDatagramsAtOnce; ++taken) {
+    const std::optional<std::size_t> size = socket_.receive(datagram_.data(), datagram_.size());
+    if (!size || handle_datagram(*size)) {
+      return;
+    }
   }
 }
 
-void UdpSubscription::handle_datagram(std::size_t size) {
+bool UdpSubscription::handle_datagram(std::size_t size) {
   const std::optional<DatagramHeader> header = decode(datagram_.data(), size);
   if (!header || !is_ours(*header, size)) {
     ++rejected_;
-    return;
+    return false;
   }
   if (!is_assembling(*header)) {
     if (interrupts_a_newer_message(*header)) {
-      return;
+      return false;
     }
     start_assembling(*header);
   }
   if (!add_fragment(*header) || fragments_in_ < fragment_count_) {
-    return;
+    return false;
   }
   if (crc32(message_bytes(), type_.size) != header->checksum) {
     corrupted_.fetch_add(1, std::memory_order_relaxed);
-    return;
+    return false;
   }
   if (tracker_.on_message(header->publisher_id, header->sequence) ==
       SequenceTracker::Verdict::kStale) {
-    return;
+    return false;
   }
   callback_(message_bytes());
+  return true;
 }
 
 bool UdpSubscription::is_assembling(const DatagramHeader& header) const {
