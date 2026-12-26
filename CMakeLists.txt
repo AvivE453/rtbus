@@ -12,13 +12,27 @@ add_library(rtbus_warnings INTERFACE)
 target_compile_options(rtbus_warnings INTERFACE -Wall -Wextra -Wpedantic -Werror)
 
 add_library(rtbus
+  src/announcement.cpp
   src/byte_lock.cpp
+  src/crc32.cpp
+  src/datagram_header.cpp
+  src/discovery.cpp
   src/file_descriptor.cpp
+  src/network_publisher.cpp
+  src/network_subscription.cpp
+  src/participant_table.cpp
+  src/publisher_conflicts.cpp
   src/segment.cpp
   src/segment_connection.cpp
+  src/sequence_tracker.cpp
   src/shared_memory_region.cpp
   src/shm_publisher.cpp
+  src/shm_domain.cpp
   src/shm_subscription.cpp
+  src/topic_endpoint.cpp
+  src/udp_publisher.cpp
+  src/udp_socket.cpp
+  src/udp_subscription.cpp
   src/wake_signal.cpp
 )
 add_library(rtbus::rtbus ALIAS rtbus)
@@ -36,7 +50,7 @@ endif()
 
 # Numbers from an unoptimized or sanitized build mean nothing, so only the release preset
 # turns this on.
-option(RTBUS_BUILD_BENCHMARKS "Build the latency harness and the microbenchmarks" OFF)
+option(RTBUS_BUILD_BENCHMARKS "Build the benchmarks" OFF)
 if(RTBUS_BUILD_BENCHMARKS)
   add_subdirectory(bench)
 endif()

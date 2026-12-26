@@ -1,0 +1,6 @@
+# Only what the build needs: not build/, .git or notes kept out of the repository.
+*
+!CMakeLists.txt
+!include
+!src
+!tests

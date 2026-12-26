@@ -364,6 +364,7 @@ TEST(ShmTransportTest, SubscriberKilledInItsCallbackCostsThePublisherNothing) {
   ASSERT_TRUE(subscriber.wait_for_report()) << "the subscriber did not take the message";
   publish(publisher, 2);
   subscriber.kill();
+  EXPECT_EQ(publisher.subscriber_count(), 1u);
 
   // Nobody frees the dead subscriber's chunks yet, but its queue keeps only its latest
   // messages, so publishing never runs out of chunks.

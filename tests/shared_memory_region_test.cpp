@@ -121,9 +121,9 @@ TEST(SharedMemoryRegionTest, FailedMapByOwnerRemovesTheName) {
   EXPECT_FALSE(exists(name));
 }
 
-// Stage 0 exit criterion: two separate processes see the same bytes. The child
-// opens the region by name rather than using the mapping inherited from fork(),
-// which is how unrelated processes will find each other.
+// Two separate processes see the same bytes. The child opens the region by name rather than
+// using the mapping inherited from fork(), which is how unrelated processes will find each
+// other.
 TEST(SharedMemoryRegionTest, ForkedChildReadsParentWritesAndReplies) {
   constexpr char kRequest[] = "hello from parent";
   constexpr char kReply[] = "hello from child";

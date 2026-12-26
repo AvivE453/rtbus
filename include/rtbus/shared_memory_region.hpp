@@ -8,11 +8,12 @@
 namespace rtbus {
 
 // A named POSIX shared-memory object (/dev/shm/<name>) mapped into this process.
-// The owner (the process that create()s the region) unlinks the name on destruction;
-// processes that open() an existing region only unmap it.
+// The owner (the process that create()s the region, or map()s it with owner = true) unlinks
+// the name on destruction; processes that open() an existing region only unmap it.
 // The region keeps its file descriptor open, because file locks on the object belong to
 // the descriptor (see detail/byte_lock.hpp).
-// Names must start with '/'.
+// Names must start with '/'. Creating, opening and mapping throw std::system_error when they
+// fail.
 class SharedMemoryRegion {
  public:
   // Fails if `name` already exists, so two creators can never share a region by accident.

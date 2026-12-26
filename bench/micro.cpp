@@ -1,5 +1,5 @@
-// The cost of rtbus's publish path in one thread, with no process boundary and no wake-ups:
-// what the CPU spends on it, apart from the scheduler.
+// The cost of rtbus's publish paths in one thread, with no process boundary and no wake-ups:
+// what the CPU spends on them, apart from the scheduler.
 
 #include <benchmark/benchmark.h>
 #include <unistd.h>
@@ -12,11 +12,13 @@
 #include <string>
 #include <vector>
 
+#include "rtbus/detail/crc32.hpp"
 #include "rtbus/detail/index_ring.hpp"
 #include "rtbus/detail/message_type.hpp"
 #include "rtbus/detail/segment.hpp"
 #include "rtbus/detail/segment_connection.hpp"
 #include "rtbus/detail/shm_publisher.hpp"
+#include "rtbus/detail/udp_publisher.hpp"
 #include "rtbus/detail/wake_signal.hpp"
 
 namespace rtbus::detail {
@@ -110,6 +112,33 @@ void notify_with_nobody_asleep(benchmark::State& state) {
   }
 }
 BENCHMARK(notify_with_nobody_asleep);
+
+// The checksum of a UDP message, which its publisher and each of its subscribers compute once.
+void checksum(benchmark::State& state) {
+  const auto size = static_cast<std::size_t>(state.range(0));
+  const std::vector<std::byte> message(size, std::byte{1});
+  for ([[maybe_unused]] auto _ : state) {
+    benchmark::DoNotOptimize(crc32(message.data(), size));
+  }
+  state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations() * size));
+}
+BENCHMARK(checksum)->Arg(64)->Arg(4 << 10)->Arg(64 << 10)->Arg(1 << 20);
+
+// A whole publish over UDP, checksum included, to a group that nobody has joined. On loopback,
+// so no network card or driver takes part.
+void udp_publish(benchmark::State& state) {
+  const auto size = static_cast<std::size_t>(state.range(0));
+  const std::vector<std::byte> message(size, std::byte{1});
+  UdpPublisher publisher("micro", message_of_size(size), {"239.255.77.78", 47778}, "127.0.0.1");
+  for ([[maybe_unused]] auto _ : state) {
+    publisher.publish(message.data(), size);
+  }
+  if (publisher.unsent() != 0) {
+    state.SkipWithError("the kernel refused a datagram");
+  }
+  state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations() * size));
+}
+BENCHMARK(udp_publish)->Arg(64)->Arg(4 << 10)->Arg(64 << 10)->Arg(1 << 20);
 
 }  // namespace
 }  // namespace rtbus::detail

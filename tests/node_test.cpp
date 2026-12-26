@@ -7,13 +7,16 @@
 #include <chrono>
 #include <cstdint>
 #include <future>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
 #include "collector.hpp"
 #include "doomed_child.hpp"
+#include "rtbus/detail/segment.hpp"
 
 namespace rtbus {
 namespace {
@@ -127,6 +130,27 @@ TEST(NodeTest, UnpublishedLoanReturnsItsMemory) {
   SUCCEED();
 }
 
+// The chunk still holds what the last message left there, and only fields without a default may
+// show it.
+TEST(NodeTest, ALoanGivesFieldsTheirDefaultsEvenInAReusedChunk) {
+  struct WithDefault {
+    int value = 7;
+  };
+  Node node("node");
+  auto publisher = node.advertise<WithDefault>(unique_topic("defaults"));
+  const WithDefault* first_chunk = nullptr;
+  {
+    const Loan<WithDefault> loan = publisher.loan();
+    loan->value = 1;
+    first_chunk = &*loan;
+  }
+
+  const Loan<WithDefault> loan = publisher.loan();
+
+  ASSERT_EQ(&*loan, first_chunk) << "another chunk, so the test shows nothing";
+  EXPECT_EQ(loan->value, 7);
+}
+
 TEST(NodeTest, ThirdOutstandingLoanIsRefusedEvenWithoutSubscribers) {
   Node node("node");
   auto publisher = node.advertise<int>(unique_topic("loans"));
@@ -214,6 +238,47 @@ TEST(NodeTest, SubscriberReportsAPublisherOfAnotherMessageTypeOnce) {
 
   EXPECT_EQ(errors.wait_until_count(1),
             (std::vector<std::string>{"the topic carries a different message type"}));
+}
+
+// The problem goes away with the publisher, and is reported again when it comes back, though
+// no publisher of the right type was ever connected in between.
+TEST(NodeTest, SubscriberReportsAPublisherOfAnotherMessageTypeAgainOnceItCameBack) {
+  const auto topic = unique_topic("typed_again");
+  Node node("node");
+  Collector<std::string> errors;
+  SubscriberOptions options;
+  options.on_error = [&](const std::exception& error) { errors.add(error.what()); };
+  auto subscriber = node.subscribe<Pose>(topic, [](const Pose&) {}, options);
+  std::optional<Publisher<int>> publisher = node.advertise<int>(topic);
+  errors.wait_until_count(1);
+
+  publisher.reset();
+  // Five retry intervals with no publisher at all.
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  publisher = node.advertise<int>(topic);
+
+  EXPECT_EQ(errors.wait_until_count(2),
+            (std::vector<std::string>{"the topic carries a different message type",
+                                      "the topic carries a different message type"}));
+}
+
+// subscribe() throws for a topic that is full already, so only a subscriber that was waiting
+// for its publisher can find it full. One more than fit wait, and race for the slots when the
+// publisher comes: whichever loses reports, so all of them share one list of errors.
+TEST(NodeTest, AWaitingSubscriberReportsATopicThatHoldsNoMoreSubscribers) {
+  const auto topic = unique_topic("full");
+  Node node("node");
+  Collector<std::string> errors;
+  SubscriberOptions options;
+  options.on_error = [&](const std::exception& error) { errors.add(error.what()); };
+  std::vector<Subscriber<Pose>> subscribers;
+  for (std::uint32_t i = 0; i < detail::kMaxSubscribers + 1; ++i) {
+    subscribers.push_back(node.subscribe<Pose>(topic, [](const Pose&) {}, options));
+  }
+
+  auto publisher = node.advertise<Pose>(topic);
+
+  EXPECT_NE(errors.wait_until_count(1)[0].find("already has"), std::string::npos);
 }
 
 TEST(NodeTest, SecondPublisherOnATopicIsRejected) {
@@ -424,6 +489,46 @@ TEST(NodeTest, ConcurrentTopicsLoseNothingUncounted) {
     EXPECT_TRUE(tallies[i].in_order) << "subscriber " << i;
     EXPECT_EQ(tallies[i].received + subscribers[i].dropped(), kMessages) << "subscriber " << i;
   }
+}
+
+// Assignment, as vector::erase does it too, replaces a Subscriber whose threads are running.
+// Meant for asan: the old subscriber's callback must outlive the old threads that call it.
+TEST(NodeTest, ASubscriberCanBeReplacedByAssignmentWhileMessagesFlow) {
+  const auto topic = unique_topic("replace");
+  Node node("node");
+  auto publisher = node.advertise<int>(topic);
+  std::atomic<bool> stop{false};
+  std::thread publisher_thread([&] {
+    for (int i = 0; !stop.load(); ++i) {
+      publisher.publish(i);
+    }
+  });
+  std::atomic<int> received{0};
+
+  auto subscriber = node.subscribe<int>(topic, [&](const int&) { ++received; });
+  for (int round = 0; round < 100; ++round) {
+    subscriber = node.subscribe<int>(topic, [&](const int&) { ++received; });
+  }
+
+  stop = true;
+  publisher_thread.join();
+  EXPECT_GT(received.load(), 0);
+}
+
+TEST(NodeTest, ANodeWhoseInterfaceAddressIsNotAnIPv4AddressThrows) {
+  NodeOptions options;
+  options.interface_address = "eth0";
+
+  EXPECT_THROW({ const Node node("node", options); }, std::invalid_argument);
+}
+
+// 192.0.2.0/24 is set aside for documentation (RFC 5737), so no interface of a real host has
+// one of its addresses.
+TEST(NodeTest, ANodeOnAnAddressNoInterfaceOfThisHostHasThrows) {
+  NodeOptions options;
+  options.interface_address = "192.0.2.1";
+
+  EXPECT_THROW({ const Node node("node", options); }, std::system_error);
 }
 
 }  // namespace

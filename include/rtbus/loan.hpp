@@ -12,7 +12,8 @@ template <typename T>
 class Publisher;
 
 // A message in shared memory, lent to the caller to fill in place and then hand to
-// Publisher::publish(). Nothing is copied on the way to subscribers.
+// Publisher::publish(). Nothing is copied on the way to subscribers in the publisher's shm
+// domain; a subscriber elsewhere gets a copy over UDP.
 //
 // The message is default-initialized, not zeroed: fields without a default member
 // initializer hold whatever an earlier message left there until written.
