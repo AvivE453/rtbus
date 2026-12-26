@@ -75,11 +75,6 @@ The design in depth, with its limits: [docs/design.md](docs/design.md).
 - **A healthy Node that looked dead.** In an overload test, a Node was so busy reading other Nodes'
   announcements that it sent none of its own for 12 seconds. It now stops reading when its own are
   due, and the longest silence in the same test is 130 ms.
-- **Everyone answering everyone.** A Node answers each newcomer, so it need not wait for the next
-  announcement. When 50 Nodes started together, the answers themselves held them up for 40 ms.
-  Sharing one answer between all who arrive within 10 ms brought it down to about 14 ms.
-- **The checksum was the bottleneck.** The CRC-32 took 65% of the time to publish a large message
-  over UDP. Computing it eight bytes at a time doubled the rate, from 2 to 4 Gbit/s on loopback.
 
 ## Performance
 
